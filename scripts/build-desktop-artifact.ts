@@ -65,7 +65,8 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "io.github.11godlike11.orbit";
+const DESKTOP_APP_ID = "com.t3tools.t3code";
+const ORBIT_WINDOWS_ID = "io.github.11godlike11.orbit";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2924,11 +2925,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
 ) {
+  const updateChannel = resolveDesktopUpdateChannel(version);
+  const orbit = platform === "win" && updateChannel === "nightly" && !mockUpdates;
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
+    appId: orbit ? ORBIT_WINDOWS_ID : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "Orbit-${version}-${arch}.${ext}",
+    artifactName: orbit ? "Orbit-${version}-${arch}.${ext}" : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2969,20 +2972,18 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
-  const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
-    const publishConfig =
-      platform === "win" && !mockUpdates && updateChannel === "nightly"
-        ? {
-            provider: "github",
-            owner: "11Godlike11",
-            repo: "t3codex",
-            channel: "nightly",
-            releaseType: "prerelease",
-          }
-        : yield* resolveGitHubPublishConfig(updateChannel);
+    const publishConfig = orbit
+      ? {
+          provider: "github",
+          owner: "11Godlike11",
+          repo: "t3codex",
+          channel: "nightly",
+          releaseType: "prerelease",
+        }
+      : yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {

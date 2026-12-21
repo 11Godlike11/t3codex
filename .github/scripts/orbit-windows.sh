@@ -34,7 +34,7 @@ node scripts/update-release-package-versions.ts "$VERSION"
 vp run build:desktop:bundle
 vp run dist:desktop:artifact --platform win --target nsis --arch x64 \
   --build-version "$VERSION" --wsl-runtime "$runtime/runtime.tar.gz" \
-  --skip-build --keep-stage --output-dir "$PWD/publish"
+  --skip-build --verbose --keep-stage --output-dir "$PWD/publish"
 
 unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)
 feed="$unpacked/resources/app-update.yml"

@@ -12,7 +12,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  monitor:
+    if: github.repository == '11Godlike11/t3codex' && github.ref == 'refs/heads/codex/nightly'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .cargo
+            native/resource-monitor
+      - name: Build the Windows resource monitor with the native SDK
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: resource-monitor
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          retention-days: 1
+          if-no-files-found: error
+
   build:
+    needs: monitor
     if: github.repository == '11Godlike11/t3codex' && github.ref == 'refs/heads/codex/nightly'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
@@ -42,16 +63,12 @@ jobs:
         run: |
           (cd packages/client-runtime && vp test run src/state/threadSort.test.ts)
           (cd apps/web && vp test run --project unit src/components/Sidebar.logic.test.ts)
-          (cd apps/desktop && vp test run src/app/DesktopEnvironment.test.ts src/updates/githubUpdateFeed.test.ts src/updates/updateMachine.test.ts)
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+          (cd apps/desktop && vp test run src/app/DesktopEnvironment.test.ts src/updates/githubUpdateFeed.test.ts src/updates/updateMachine.test.ts src/updates/DesktopUpdates.test.ts src/app/DesktopAppIdentity.test.ts src/app/DesktopStartupRecovery.test.ts src/app/DesktopUserData.test.ts src/updates/releaseNotes.test.ts)
+          (cd scripts && vp test run --config ../vite.config.ts --dir . build-desktop-artifact.test.ts -t 'Orbit|macOS passkey|omits update')
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          toolchain: stable
-          targets: x86_64-pc-windows-msvc
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39
-        with:
-          tool: cargo-xwin@0.23.1
-      - name: Build Windows resource monitor
-        run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+          name: resource-monitor
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release
       - name: Package Orbit for Windows x64
         env:
           VERSION: ${{ steps.version.outputs.version }}

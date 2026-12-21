@@ -315,6 +315,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
+  it.effect("uses only the Orbit feed and install identity for Windows Nightly", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.1.18-nightly.20261221.1",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(config.appId, "io.github.11godlike11.orbit");
+      assert.equal(config.productName, "Orbit (Nightly)");
+      assert.equal(config.artifactName, "Orbit-${version}-${arch}.${ext}");
+      assert.deepStrictEqual(config.publish, [
+        {
+          provider: "github",
+          owner: "11Godlike11",
+          repo: "t3codex",
+          channel: "nightly",
+          releaseType: "prerelease",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("omits update feeds for pull request preview builds", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
