@@ -5,7 +5,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -47,13 +47,21 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+/** The timeline has a plain title bar by default. Keep explicit artwork and pill choices. */
+export function useSidebarIdentificationMode(isElectron: boolean) {
+  const { isMobile } = useSidebarMobile();
+  const folders = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const mode = useEnvironmentIdentificationMode();
+  return isElectron && !isMobile && !folders && mode === "artwork" ? "none" : mode;
+}
+
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
 }: {
   isElectron: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const environmentIdentificationMode = useSidebarIdentificationMode(isElectron);
   const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,

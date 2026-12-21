@@ -33,6 +33,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  partitionSidebarTimeline,
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -278,6 +279,117 @@ function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
     ...overrides,
   });
 }
+
+describe("desktop sidebar timeline", () => {
+  const runtime = {
+    status: "running" as const,
+    activeRunId: RunId.make("turn-1"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+  const running = makeThread({
+    id: ThreadId.make("long-task"),
+    runtime,
+    latestRun: { ...makeLatestRun({ completedAt: null }), status: "running" },
+  });
+  const newer = makeThread({
+    id: ThreadId.make("newer"),
+    projectId: ProjectId.make("other"),
+    latestRun: makeLatestRun({ completedAt: "2026-03-10T10:00:00.000Z" }),
+  });
+  const pinned = makeThread({ id: ThreadId.make("pin"), pinnedAt: runtime.updatedAt });
+  const timeline = (activeThreads: Thread[], pinnedThreads: Thread[] = []) =>
+    partitionSidebarTimeline({
+      activeThreads,
+      pinnedThreads,
+      settledThreads: [],
+      renderedSettledThreads: [],
+    });
+
+  it("keeps a day-old run above pins and newer completions across projects until it finishes", () => {
+    const plain = makeThread({ id: ThreadId.make("ordinary") });
+    expect(timeline([newer, plain, running], [pinned]).ordered).toEqual([
+      running,
+      pinned,
+      newer,
+      plain,
+    ]);
+    const finished = { ...running, runtime: null, latestRun: makeLatestRun() };
+    expect(timeline([finished, plain, newer], [pinned]).ordered).toEqual([
+      pinned,
+      newer,
+      finished,
+      plain,
+    ]);
+  });
+
+  it.each([
+    { hasPendingApprovals: true },
+    { hasPendingUserInput: true },
+    { pendingSubagentRequest: "approval" as const },
+    { pendingSubagentRequest: "user_input" as const },
+    { pendingGuestMessageCount: 1 },
+  ])("moves a request ahead of work, without duplicating the row: %j", (request) => {
+    const pending = { ...running, id: ThreadId.make("pending"), ...request };
+    const result = timeline([running, pending, newer], [pinned]);
+    expect(result.attention).toEqual([pending]);
+    expect(result.working).toEqual([running]);
+    expect(result.ordered).toEqual([pending, running, pinned, newer]);
+  });
+
+  it.each(["preparing", "queued", "starting", "running", "waiting"] as const)(
+    "promotes %s before the first run arrives",
+    (status) => {
+      const starting = makeThread({ runtime: { ...runtime, status } });
+      expect(timeline([newer, starting]).working).toEqual([starting]);
+    },
+  );
+
+  it("includes delegated work and blocked tasks but skips stale and idle shells", () => {
+    const other = {
+      ...running,
+      environmentId: EnvironmentId.make("remote"),
+      runtime: null,
+      remoteWorking: true,
+    };
+    const blocked = { ...running, blockedOnThreadWait: true };
+    const offline = makeThread({ runtime, connectionPhase: "offline" });
+    const idle = makeThread({
+      id: ThreadId.make("idle"),
+      runtime: { ...runtime, status: "idle", activeRunId: null },
+    });
+    const held = {
+      ...idle,
+      id: ThreadId.make("held"),
+      updatedAt: "2026-03-08T10:00:00.000Z",
+      pendingBackgroundTasks: [{ taskId: "cmd", kind: "command" as const, awaited: true as const }],
+    };
+    const result = timeline([idle, other, offline, blocked, held]);
+    expect(result.working).toEqual([blocked, other, held]);
+    expect(result.recent).toHaveLength(2);
+  });
+
+  it("restores the original pin order when a promoted pin completes", () => {
+    const livePin = { ...running, pinnedAt: runtime.updatedAt };
+    expect(timeline([newer], [pinned, livePin]).ordered).toEqual([livePin, pinned, newer]);
+    const donePin = { ...livePin, runtime: null, latestRun: makeLatestRun() };
+    expect(timeline([newer], [pinned, donePin]).ordered).toEqual([pinned, donePin, newer]);
+  });
+
+  it("surfaces requests outside the loaded history page and keeps other hidden rows out", () => {
+    const hidden = makeThread({ id: ThreadId.make("hidden") });
+    const request = { ...hidden, id: ThreadId.make("request"), hasPendingApprovals: true };
+    const result = partitionSidebarTimeline({
+      activeThreads: [running],
+      pinnedThreads: [],
+      settledThreads: [newer, hidden, request],
+      renderedSettledThreads: [newer],
+    });
+    expect(result.ordered).toEqual([request, running, newer]);
+  });
+});
 
 describe("getFallbackThreadIdAfterDelete", () => {
   it("skips other threads being deleted in the same action", () => {

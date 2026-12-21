@@ -1,6 +1,7 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
+  threadFollowsConnection,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
@@ -41,6 +42,7 @@ import {
   getThreadSortTimestamp,
   pinOrderKeyBetween,
   planPinnedReorder,
+  sortByThreadActivity,
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@t3tools/client-runtime/state/thread-sort";
@@ -216,6 +218,7 @@ export type SidebarListMarker =
   | "active-placeholder"
   | "settled-placeholder"
   | "pinned-divider"
+  | "attention-header"
   | "working-header"
   | "snoozed-header"
   | "settled-header";
@@ -1206,6 +1209,65 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+/** Use the same status as the row. In particular, an open or unread thread isn't a running one. */
+export function sidebarTimelinePriority(thread: SidebarThreadSummary) {
+  switch (resolveThreadListStatus(thread)) {
+    case "approval":
+    case "input":
+    case "action":
+    case "request":
+      return "attention";
+    case "working":
+    case "preparing":
+      return "working";
+    case "waiting":
+      // An idle shell counts only while it still awaits a background task.
+      return threadFollowsConnection(thread) || thread.remoteWorking ? "working" : null;
+    default:
+      return null;
+  }
+}
+
+/** Lift live rows, including pins, without editing their stored section or order. */
+export function partitionSidebarTimeline(input: {
+  readonly pinnedThreads: readonly SidebarThreadSummary[];
+  readonly activeThreads: readonly SidebarThreadSummary[];
+  readonly settledThreads: readonly SidebarThreadSummary[];
+  readonly renderedSettledThreads: readonly SidebarThreadSummary[];
+}) {
+  const attention: SidebarThreadSummary[] = [];
+  const working: SidebarThreadSummary[] = [];
+  const pinned: SidebarThreadSummary[] = [];
+  const recent: SidebarThreadSummary[] = [];
+  const promote = (thread: SidebarThreadSummary) => {
+    const priority = sidebarTimelinePriority(thread);
+    if (!priority) return false;
+    (priority === "attention" ? attention : working).push(thread);
+    return true;
+  };
+  for (const thread of input.pinnedThreads) {
+    if (!promote(thread)) pinned.push(thread);
+  }
+  for (const thread of input.activeThreads) {
+    if (!promote(thread)) recent.push(thread);
+  }
+  // A new request can arrive on a loaded thread outside the current history page.
+  const shown = new Set(input.renderedSettledThreads);
+  for (const thread of input.settledThreads) {
+    if (!promote(thread) && shown.has(thread)) recent.push(thread);
+  }
+  const requests = sortByThreadActivity(attention);
+  const running = sortByThreadActivity(working);
+  const history = sortByThreadActivity(recent);
+  return {
+    attention: requests,
+    working: running,
+    pinned,
+    recent: history,
+    ordered: [...requests, ...running, ...pinned, ...history],
+  };
 }
 
 export type SidebarTopStatusKind =

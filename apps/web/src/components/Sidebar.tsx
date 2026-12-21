@@ -47,11 +47,7 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  activeSortKeys,
-  sortByThreadActivity,
-  sortSettledThreads,
-} from "@t3tools/client-runtime/state/thread-sort";
+import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
   threadGroupPinTargets,
@@ -210,6 +206,7 @@ import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "..
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
+  partitionSidebarTimeline,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
@@ -498,6 +495,18 @@ function deriveSidebarReorderKeys(input: {
   return { pinnedKeysById, activeKeysById, reorderableKeys };
 }
 
+function TimelineHeading({ label, count }: { label: string; count: number }) {
+  return (
+    <li
+      data-thread-selection-safe
+      className="mt-2 flex h-7 list-none items-center gap-1.5 px-2 text-xs font-medium text-sidebar-muted-foreground"
+    >
+      {label}
+      <span className="tabular-nums text-sidebar-muted-foreground/80">{count}</span>
+    </li>
+  );
+}
+
 function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
 }
@@ -560,7 +569,7 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
-  // Folders already separate the work, so boring mode has no Working shelf.
+  // The desktop timeline lifts live work itself, independently of the collapsible shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
     folderGroups === null &&
@@ -677,11 +686,16 @@ function useSidebarThreads(input: {
             canShowLess: showAll && hidden.length > 0,
           };
         });
-  const recentThreads = input.timeline
-    ? sortByThreadActivity([...activeThreads, ...renderedSettledThreads])
+  const timelineGroups = input.timeline
+    ? partitionSidebarTimeline({
+        pinnedThreads,
+        activeThreads,
+        settledThreads,
+        renderedSettledThreads,
+      })
     : null;
-  const orderedThreads = recentThreads
-    ? [...pinnedThreads, ...recentThreads, ...visibleSnoozedThreads]
+  const orderedThreads = timelineGroups
+    ? [...timelineGroups.ordered, ...visibleSnoozedThreads]
     : [
         ...pinnedThreads,
         ...(projectFolders === null
@@ -703,7 +717,7 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
-    recentThreads,
+    timelineGroups,
     workingShelfEnabled,
     threads,
     searchableThreads:
@@ -1475,7 +1489,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     pinnedThreads,
-    recentThreads,
+    timelineGroups,
     draggableThreadKeys,
     activeThreads,
     workingThreads,
@@ -1536,7 +1550,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
-        ["pinned", pinnedThreads],
+        ["pinned", timelineGroups?.pinned ?? pinnedThreads],
         ["active", !timeline && projectFolders === null ? activeThreads : []],
         ["working", workingShelfExpanded ? visibleWorkingThreads : []],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
@@ -1665,11 +1679,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draftTerminalLabels,
     excludedEnvironmentIds,
   );
-  // Draft rows sit above the threads, so jumps and traversal reach them first.
-  // Search hides them, so they drop out while it is open.
+  // Drafts come after live work and before pins. Keep keyboard jumps in visual order.
   const listedDraftIds = showThreadList ? draftIds : EMPTY_DRAFT_IDS;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const liveCount = timelineGroups
+    ? timelineGroups.attention.length + timelineGroups.working.length
+    : 0;
+  const orderedRowKeys = [
+    ...orderedThreadKeys.slice(0, liveCount),
+    ...draftIdByRowKey.keys(),
+    ...orderedThreadKeys.slice(liveCount),
+  ];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -2541,19 +2561,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) {
       return [];
     }
-    const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
-    items.push(...pinnedRows);
-    items.push({ kind: "marker", marker: "pinned-divider" });
-    if (recentThreads) {
-      for (const thread of recentThreads) {
+    const items: SidebarListItem[] = [];
+    const appendTimelineRows = (threads: readonly EnvironmentThreadShell[]) => {
+      for (const thread of threads) {
         const key = threadShellKey(thread);
-        items.push({
-          kind: "thread",
-          key,
-          section: settledThreadKeys.has(key) ? "settled" : "active",
-        });
+        items.push({ kind: "thread", key, section: sectionByThreadKey.get(key)! });
       }
+    };
+    if (timelineGroups?.attention.length) {
+      items.push({ kind: "marker", marker: "attention-header" });
+      appendTimelineRows(timelineGroups.attention);
+    }
+    if (timelineGroups?.working.length) {
+      items.push({ kind: "marker", marker: "working-header" });
+      appendTimelineRows(timelineGroups.working);
+    }
+    items.push({ kind: "marker", marker: "pinned-header" });
+    items.push(...rowsOf(timelineGroups?.pinned ?? pinnedThreads, "pinned"));
+    items.push({ kind: "marker", marker: "pinned-divider" });
+    if (timelineGroups) {
+      appendTimelineRows(timelineGroups.recent);
       if (snoozedThreads.length > 0) {
         items.push({ kind: "marker", marker: "snoozed-header" });
         items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
@@ -2630,6 +2657,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledShelfExpanded,
     showEmptyState,
   ].join(":");
+  const openLiveRow =
+    routeRowThreadKey !== null && orderedThreadKeys.slice(0, liveCount).includes(routeRowThreadKey);
+  const previousOpenRow = useRef({ key: routeRowThreadKey, live: openLiveRow });
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
@@ -2637,8 +2667,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-  }, [listMotionPass, shelfLayoutKey]);
+    // Resuming an old conversation promotes its row without changing the route.
+    // Reveal it once. Streams and work in other threads must not steal the scroll.
+    const reveal =
+      showThreadList &&
+      openLiveRow &&
+      !previousOpenRow.current.live &&
+      previousOpenRow.current.key === routeRowThreadKey;
+    previousOpenRow.current = { key: routeRowThreadKey, live: openLiveRow };
+    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged && !reveal);
+    if (reveal) {
+      scrollSidebarToTop(sidebarContentRef.current);
+      threadListRef.current
+        ?.querySelector<HTMLElement>('[aria-current="page"][data-sidebar-row]')
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [listMotionPass, shelfLayoutKey, openLiveRow, routeRowThreadKey, showThreadList]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -4244,7 +4288,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
-                    const items: ReactNode[] = [
+                    const drafts = (
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -4259,8 +4303,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onNavigateToDraft={navigateToDraft}
                         onDraftContextMenu={handleDraftContextMenu}
                         onFileDropDraft={handleFileDrop}
-                      />,
-                    ];
+                      />
+                    );
+                    const items: ReactNode[] = timelineGroups ? [] : [drafts];
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
@@ -4411,9 +4456,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       switch (item.marker) {
+                        case "attention-header":
+                          items.push(
+                            <TimelineHeading
+                              key="attention"
+                              label={gt`Needs attention`}
+                              count={timelineGroups!.attention.length}
+                            />,
+                          );
+                          break;
                         case "pinned-header":
-                          if (timeline) {
-                            if (pinnedThreads.length)
+                          if (timelineGroups) {
+                            items.push(drafts);
+                            if (timelineGroups.pinned.length)
                               items.push(
                                 <li
                                   key="pins"
@@ -4493,6 +4548,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "working-header":
+                          if (timelineGroups) {
+                            items.push(
+                              <TimelineHeading
+                                key="working"
+                                label={gt({ context: "sidebar section" })`Working`}
+                                count={timelineGroups.working.length}
+                              />,
+                            );
+                            break;
+                          }
                           items.push(
                             <SidebarSectionHeader
                               key="working-shelf-header"
