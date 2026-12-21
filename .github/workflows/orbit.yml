@@ -131,6 +131,7 @@ jobs:
       - name: Install the official Nightly and replace it with Orbit
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           ORBIT_RUNNER_KIND: ${{ runner.environment }}
           VERSION: ${{ needs.build.outputs.version }}
           UPSTREAM: ${{ needs.build.outputs.upstream }}

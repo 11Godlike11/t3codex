@@ -45,13 +45,25 @@ function Install-NightlyPackage([string]$File) {
 if (@(Get-NightlyRegistration).Count) { throw 'Unexpected pre-existing installation.' }
 $upstreamFile = "T3-Code-$($env:UPSTREAM.Substring(1))-x64.exe"
 $base = "https://github.com/pingdotgg/t3code/releases/download/$env:UPSTREAM"
-foreach ($asset in @($upstreamFile, 'SHA256SUMS')) {
-    curl.exe --fail --silent --show-error --location --retry 3 "$base/$asset" --output "$env:RUNNER_TEMP\$asset"
-    if ($LASTEXITCODE -ne 0) { throw "Cannot get $asset" }
+# Upstream SHA256SUMS covers CLI archives only. Use the release asset digest for the desktop EXE.
+$metadata = gh api "repos/pingdotgg/t3code/releases/tags/$env:UPSTREAM"
+if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the upstream release.' }
+Remove-Item Env:GH_TOKEN
+$release = ($metadata -join [Environment]::NewLine) | ConvertFrom-Json -Depth 100
+$assets = @($release.assets | Where-Object { $_.name -ceq $upstreamFile -and $_.state -eq 'uploaded' })
+if ($release.draft -or $release.tag_name -cne $env:UPSTREAM -or $assets.Count -ne 1 -or
+    $assets[0].digest -notmatch '^sha256:[a-f0-9]{64}$') {
+    throw "No verified GitHub asset digest for $upstreamFile"
 }
 $official = Join-Path $env:RUNNER_TEMP $upstreamFile
+curl.exe --fail --silent --show-error --location --retry 3 "$base/$upstreamFile" --output $official
+if ($LASTEXITCODE -ne 0) { throw "Cannot get $upstreamFile" }
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $official).Hash
+if ("sha256:$hash" -ine $assets[0].digest -or (Get-Item -LiteralPath $official).Length -ne $assets[0].size) {
+    throw "Upstream installer size or SHA256 mismatch for $upstreamFile"
+}
+Write-Host "Verified upstream Windows installer $upstreamFile against GitHub asset digest $hash"
 $orbit = Join-Path $PWD "candidate\Orbit-$env:VERSION-x64.exe"
-Confirm-ArtifactHash $official "$env:RUNNER_TEMP\SHA256SUMS"
 Confirm-ArtifactHash $orbit 'candidate\SHA256SUMS'
 
 $before = Install-NightlyPackage $official
