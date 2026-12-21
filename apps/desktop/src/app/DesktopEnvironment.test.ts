@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
+import { resolveUserDataPath } from "./DesktopUserData.ts";
 
 const defaultInput = {
   dirname: "/repo/apps/desktop/dist-electron",
@@ -47,9 +48,6 @@ describe("DesktopEnvironment", () => {
         resourcesPath: "/install/resources",
       });
 
-      assert.equal(environment.baseDir, "/Users/alice/.orbit-nightly");
-      assert.equal(environment.appDataDirectory, "/Users/alice/AppData/Roaming/Orbit Nightly");
-      assert.equal(environment.appUserModelId, "io.github.11godlike11.orbit");
       assert.equal(environment.appRoot, "/install/resources/app.asar");
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(
@@ -60,6 +58,36 @@ describe("DesktopEnvironment", () => {
         environment.clientAssetsDir,
         "/install/resources/server.asar/apps/server/dist/client",
       );
+    }),
+  );
+
+  it.effect("reuses the installed Windows Nightly databases and Electron profile", () =>
+    Effect.gen(function* () {
+      const input = {
+        platform: "win32" as const,
+        isPackaged: true,
+        appVersion: "0.1.18-nightly.20261221.4",
+      };
+      const standard = yield* makeEnvironment(input);
+      assert.equal(standard.baseDir, "/Users/alice/.t3");
+      assert.equal(standard.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(standard.appUserModelId, "com.t3tools.t3code");
+      assert.equal(standard.defaultDesktopSettings.updateChannel, "nightly");
+      assert.equal(standard.displayName, "Orbit (Nightly)");
+      const custom = yield* makeEnvironment(input, {
+        T3CODE_HOME: "/custom/home",
+        APPDATA: "/redirected/Roaming",
+      });
+      assert.equal(custom.stateDir, "/custom/home/userdata");
+      for (const [env, profile] of [
+        [standard, "/Users/alice/AppData/Roaming/t3code-v2"],
+        [custom, "/redirected/Roaming/t3code-v2"],
+      ] as const) {
+        const data = yield* resolveUserDataPath(env).pipe(
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodePath.layerPosix)),
+        );
+        assert.equal(data, profile);
+      }
     }),
   );
 

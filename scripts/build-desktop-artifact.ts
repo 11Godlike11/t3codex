@@ -66,7 +66,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
-const ORBIT_WINDOWS_ID = "io.github.11godlike11.orbit";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2904,7 +2903,7 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "Orbit (Nightly)"
+    ? "T3 Code (Nightly)"
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
@@ -2929,8 +2928,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const orbit = platform === "win" && updateChannel === "nightly" && !mockUpdates;
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: orbit ? ORBIT_WINDOWS_ID : DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
+    // NSIS derives its upgrade GUID from appId. Keep the existing executable
+    // path for pinned shortcuts while identifying the fork in Windows.
+    appId: DESKTOP_APP_ID,
+    productName: orbit ? "Orbit (Nightly)" : resolveDesktopProductName(version),
+    ...(orbit ? { executableName: resolveDesktopProductName(version) } : {}),
     artifactName: orbit ? "Orbit-${version}-${arch}.${ext}" : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
@@ -4205,7 +4207,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "orbit-nightly",
+    name: "t3code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,

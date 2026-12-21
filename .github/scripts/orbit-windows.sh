@@ -37,6 +37,7 @@ vp run dist:desktop:artifact --platform win --target nsis --arch x64 \
   --skip-build --verbose --keep-stage --output-dir "$PWD/publish"
 
 unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)
+test -s "$unpacked/T3 Code (Nightly).exe"
 feed="$unpacked/resources/app-update.yml"
 grep -Fx 'provider: github' "$feed"
 grep -Fx 'repo: t3codex' "$feed"

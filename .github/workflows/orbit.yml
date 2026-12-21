@@ -113,8 +113,31 @@ jobs:
           tar -C verify -xf verify/unpacked.tar
           node verify/verify.mjs --app-dir "$(cygpath -w "$PWD/verify/win-unpacked")" --arch x64 --build-version "$VERSION" --verbose
 
+  upgrade:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/verify-orbit-upgrade.ps1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Orbit-x64
+          path: candidate
+      - name: Install the official Nightly and replace it with Orbit
+        shell: pwsh
+        env:
+          ORBIT_RUNNER_KIND: ${{ runner.environment }}
+          VERSION: ${{ needs.build.outputs.version }}
+          UPSTREAM: ${{ needs.build.outputs.upstream }}
+        run: ./.github/scripts/verify-orbit-upgrade.ps1
+
   publish:
-    needs: [build, smoke]
+    needs: [build, smoke, upgrade]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -139,4 +162,4 @@ jobs:
           sha256sum --check SHA256SUMS
           gh release create "v$VERSION" "Orbit-$VERSION-x64.exe" "Orbit-$VERSION-x64.exe.blockmap" nightly.yml SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --title "Orbit Nightly $VERSION · Windows x64" \
-            --notes "Unofficial Windows fork of T3 Code $UPSTREAM, maintained independently of T3 Tools. Unsigned installer. Source commit $GITHUB_SHA on codex/nightly."
+            --notes "Unofficial Windows fork of T3 Code $UPSTREAM, maintained independently of T3 Tools. Unsigned in-place replacement for the official Windows x64 Nightly. Exit Nightly first. Run the installer without uninstalling the original app. Uses the original data and settings and receives updates from this fork. Source commit $GITHUB_SHA on codex/nightly."

@@ -4,7 +4,9 @@ Unofficial Windows x64 fork of T3 Code maintained by 11Godlike11. Independent of
 
 [Windows builds](https://github.com/11Godlike11/t3codex/releases) · [Build history](https://github.com/11Godlike11/t3codex/actions/workflows/orbit.yml) · [Upstream version](./ORBIT_UPSTREAM)
 
-Use the Orbit x64 installer from a successful release. These personal builds are unsigned. Keep the desktop update channel on Nightly. Windows uses its own app ID, profile and default home directory at `%USERPROFILE%\.orbit-nightly`. An explicitly configured `T3CODE_HOME` takes precedence. Leave the original install and its data in place.
+**The Windows x64 installer replaces T3 Code Nightly in place.** Close the desktop app, then run the unsigned Orbit installer under the same Windows account. Keep the existing installation and data in place before running it. The build retains the original install ID and executable path. Windows lists the replacement as Orbit (Nightly).
+
+It reads the original %USERPROFILE%\.t3\userdata and %APPDATA%\t3code-v2 directories directly, including a configured T3CODE_HOME or redirected APPDATA. No data is copied from the earlier standalone Orbit build. Its separate profile stays untouched. Keep the update channel on Nightly to receive this fork's releases.
 
 The desktop sidebar shows pinned threads, a collapsible project list and recent activity. Select a project to narrow the list, select it again to reset, or open a new thread from the project row. The optional folder layout in Labs remains available. Updates come from this fork's Nightly releases. A push to `codex/nightly` builds and verifies Windows x64 before publishing. Only a build of the current branch tip may publish. The upstream tag in `ORBIT_UPSTREAM` also identifies the bundled WSL CLI.
 

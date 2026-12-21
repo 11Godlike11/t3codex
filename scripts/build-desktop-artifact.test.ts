@@ -315,7 +315,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
-  it.effect("uses only the Orbit feed and install identity for Windows Nightly", () =>
+  it.effect("replaces Windows Nightly in place and uses only the Orbit update feed", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(
         "win",
@@ -326,7 +326,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
         undefined,
       );
-      assert.equal(config.appId, "io.github.11godlike11.orbit");
+      assert.equal(config.appId, "com.t3tools.t3code");
+      assert.equal(config.executableName, "T3 Code (Nightly)");
       assert.equal(config.productName, "Orbit (Nightly)");
       assert.equal(config.artifactName, "Orbit-${version}-${arch}.${ext}");
       assert.deepStrictEqual(config.publish, [
