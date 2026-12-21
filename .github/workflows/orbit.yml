@@ -1,0 +1,108 @@
+# GitHub loads schedules from the default branch. The matching path on
+# codex/nightly contains the Windows build and publish workflow.
+name: Orbit Nightly
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  push:
+    branches: [main]
+    paths: [.github/workflows/orbit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orbit-upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == '11Godlike11/t3codex' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      current: ${{ steps.find.outputs.current }}
+      tag: ${{ steps.find.outputs.tag }}
+      commit: ${{ steps.find.outputs.commit }}
+    steps:
+      - name: Compare complete upstream releases with the fork
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/ORBIT_UPSTREAM?ref=codex%2Fnightly" --jq .content | base64 -d > current
+          gh api 'repos/pingdotgg/t3code/releases?per_page=75' > releases.json
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          pattern = re.compile(r'v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)')
+          def key(tag):
+              return tuple(map(int, pattern.fullmatch(tag).groups()))
+          current = pathlib.Path('current').read_text().strip()
+          releases = json.loads(pathlib.Path('releases.json').read_text())
+          candidates = []
+          for r in releases:
+              tag = r['tag_name']
+              if r['draft'] or not pattern.fullmatch(tag):
+                  continue
+              assets = {a['name'] for a in r['assets'] if a['size'] > 0 and a['state'] == 'uploaded'}
+              if {'SHA256SUMS', f't3-{tag[1:]}-linux-x64.tar.gz', f'T3-Code-{tag[1:]}-x64.exe'} <= assets:
+                  candidates.append(r)
+          if not candidates:
+              raise SystemExit("No complete Nightly release. Check upstream naming and artifacts.")
+          release = max(candidates, key=lambda r: key(r['tag_name']))
+          tag, commit = release['tag_name'], release['target_commitish']
+          print('Installed upstream:', current, 'Latest complete Nightly:', tag)
+          if key(tag) > key(current):
+              if not re.fullmatch(r'[a-f0-9]{40}', commit):
+                  raise SystemExit('Release has no immutable source commit.')
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+                  print(f'current={current}\ntag={tag}\ncommit={commit}', file=f)
+          PY
+
+  sync:
+    needs: check
+    if: needs.check.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Merge the verified tag without executing code from the new revision
+        env:
+          CURRENT: ${{ needs.check.outputs.current }}
+          TAG: ${{ needs.check.outputs.tag }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch -q --filter=blob:none --no-tags origin refs/heads/codex/nightly
+          tip=$(git rev-parse FETCH_HEAD)
+          test "$(git show "$tip:ORBIT_UPSTREAM")" = "$CURRENT"
+          git fetch -q --filter=blob:none --no-tags upstream "refs/tags/$CURRENT:refs/tags/$CURRENT" "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-parse "$TAG^{commit}")" = "$COMMIT"
+          git merge-base --is-ancestor "$CURRENT" "$tip"
+          git merge-base --is-ancestor "$CURRENT" "$COMMIT"
+          if ! git merge-tree --write-tree "$tip" "$COMMIT" > merge.txt; then
+            echo "::error::Conflict while integrating $TAG. Orbit is still on $CURRENT."
+            tail -n 30 merge.txt
+            exit 1
+          fi
+          git read-tree "$(head -1 merge.txt)"
+          git restore --source="$tip" --staged -- .github
+          marker=$(printf '%s\n' "$TAG" | git hash-object -w --stdin)
+          git update-index --add --cacheinfo "100644,$marker,ORBIT_UPSTREAM"
+          tree=$(git write-tree)
+          git diff --quiet "$tip" "$tree" -- .github
+          next=$(git commit-tree "$tree" -p "$tip" -p "$COMMIT" -m "chore(orbit): sync T3 Code $TAG")
+          git -c 'credential.helper=!gh auth git-credential' push origin "$next:refs/heads/codex/nightly"
+          # Push events from GITHUB_TOKEN do not start another build. Dispatch
+          # the workflow defined on the fork branch explicitly.
+          gh workflow run orbit.yml --repo "$GITHUB_REPOSITORY" --ref codex/nightly
