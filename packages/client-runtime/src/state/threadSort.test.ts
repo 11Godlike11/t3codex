@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,6 +9,7 @@ import {
   planPinnedReorder,
   resolveSettledThreadTimestamp,
   sortActiveThreadsByOrderKey,
+  sortByThreadActivity,
   sortSettledThreads,
   sortThreads,
   type SettledThreadTimestampInput,
@@ -75,6 +76,32 @@ describe("sortSettledThreads", () => {
 
     expect(sorted.map((thread) => thread.id)).toEqual(["completed-later", "message-only"]);
   });
+});
+
+it("merges environments by conversation activity without lifting a newly settled old thread", () => {
+  const entry = (env: string, id: string, hour: string) => ({
+    environmentId: EnvironmentId.make(env),
+    id: ThreadId.make(id),
+    updatedAt: "2026-03-09T14:00:00Z",
+    latestUserMessageAt: `2026-03-09T${hour}:00:00Z`,
+    latestRun: null,
+  });
+  const entries = Object.freeze([
+    { ...entry("local", "a", "09"), settledAt: "2026-03-09T14:00:00Z" },
+    entry("remote", "b", "11"),
+    {
+      ...entry("local", "c", "10"),
+      latestRun: {
+        runId: RunId.make("run-1"),
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-03-09T10:00:00Z",
+        startedAt: "2026-03-09T10:00:00Z",
+        completedAt: "2026-03-09T12:00:00Z",
+      },
+    },
+  ]);
+  expect(sortByThreadActivity(entries).map((t) => t.id)).toEqual(["c", "b", "a"]);
 });
 
 describe("sortThreads", () => {

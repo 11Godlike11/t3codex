@@ -1,0 +1,125 @@
+name: Orbit Nightly
+on:
+  push:
+    branches: [codex/nightly]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orbit-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == '11Godlike11/t3codex' && github.ref == 'refs/heads/codex/nightly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      upstream: ${{ steps.version.outputs.upstream }}
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+      - name: Resolve Orbit version
+        id: version
+        run: |
+          tag=$(tr -d '\r\n' < ORBIT_UPSTREAM)
+          [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8})\.[0-9]+$ ]]
+          echo "version=${BASH_REMATCH[1]}.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "upstream=$tag" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - name: Test sidebar, desktop identity and updater
+        run: |
+          (cd packages/client-runtime && vp test run src/state/threadSort.test.ts)
+          (cd apps/web && vp test run --project unit src/components/Sidebar.logic.test.ts)
+          (cd apps/desktop && vp test run src/app/DesktopEnvironment.test.ts src/updates/githubUpdateFeed.test.ts src/updates/updateMachine.test.ts)
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39
+        with:
+          tool: cargo-xwin@0.23.1
+      - name: Build Windows resource monitor
+        run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Package Orbit for Windows x64
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          UPSTREAM: ${{ steps.version.outputs.upstream }}
+          T3CODE_TELEMETRY_CHANNEL: dev
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: bash .github/scripts/orbit-windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Windows-check
+          path: verify/*
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Orbit-x64
+          path: |
+            publish/Orbit-*.exe
+            publish/Orbit-*.exe.blockmap
+            publish/nightly.yml
+            publish/SHA256SUMS
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Windows-check
+          path: verify
+      - name: Verify packaged Windows runtime
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tar -C verify -xf verify/unpacked.tar
+          node verify/verify.mjs --app-dir "$(cygpath -w "$PWD/verify/win-unpacked")" --arch x64 --build-version "$VERSION" --verbose
+
+  publish:
+    needs: [build, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Orbit-x64
+      - name: Publish the checked installer from the current branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          UPSTREAM: ${{ needs.build.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/codex/nightly" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Superseded by $head"
+            exit 0
+          fi
+          sha256sum --check SHA256SUMS
+          gh release create "v$VERSION" "Orbit-$VERSION-x64.exe" "Orbit-$VERSION-x64.exe.blockmap" nightly.yml SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --title "Orbit Nightly $VERSION · Windows x64" \
+            --notes "Unofficial Windows fork of T3 Code $UPSTREAM, maintained independently of T3 Tools. Unsigned installer. Source commit $GITHUB_SHA on codex/nightly."

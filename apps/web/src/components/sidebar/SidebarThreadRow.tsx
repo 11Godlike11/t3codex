@@ -877,7 +877,7 @@ type SidebarThreadRowProps = {
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   // "outline" is a row under a thread group.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
+  variant: "card" | "slim" | "recent" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
@@ -1756,7 +1756,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Under Fit, a wrapped title takes a second line only when it needs one. Same height reserves it,
   // and so does the top line, where hover controls narrow the title and would make it rewrap.
   const titleGrows = titleWraps && titleLine !== "top" && props.layout.keepLines.length === 0;
-  const inFolderVariant = variant !== "card" && variant !== "slim";
+  const inFolderVariant = variant !== "card" && variant !== "slim" && variant !== "recent";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
   // An outline row ends the line under its title with its pull request and provider icon.
@@ -1958,6 +1958,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
+                variant === "recent" && "rounded-lg px-2",
+                variant === "recent" && props.isActive && "bg-sidebar-foreground/[0.09]",
                 outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
@@ -2048,7 +2050,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <AlarmClockIcon aria-hidden className="size-3" />
                       <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
                     </span>
-                  ) : (inFolder || isWokeStatus) && topStatus ? (
+                  ) : (inFolder || variant === "recent" || isWokeStatus) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
@@ -2058,13 +2060,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       )}
                     >
                       <TopStatusIcon icon={topStatus.icon} />
-                      {outline ? null : topStatus.label}
+                      {outline || variant === "recent" ? null : topStatus.label}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
                       <RelativeTimeLabel
                         timestamp={
-                          variantAction === "unsettle"
+                          variantAction === "unsettle" && variant !== "recent"
                             ? resolveSettledThreadTimestamp(thread)
                             : resolveThreadActivityTimestamp(thread)
                         }

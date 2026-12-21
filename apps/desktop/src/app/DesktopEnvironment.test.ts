@@ -47,6 +47,9 @@ describe("DesktopEnvironment", () => {
         resourcesPath: "/install/resources",
       });
 
+      assert.equal(environment.baseDir, "/Users/alice/.orbit-nightly");
+      assert.equal(environment.appDataDirectory, "/Users/alice/AppData/Roaming/Orbit Nightly");
+      assert.equal(environment.appUserModelId, "io.github.11godlike11.orbit");
       assert.equal(environment.appRoot, "/install/resources/app.asar");
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(

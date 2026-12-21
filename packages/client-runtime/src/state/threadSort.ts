@@ -51,6 +51,24 @@ function resolveThreadActivityTimestampMs(
   return toSortableTimestamp(thread.updatedAt) ?? 0;
 }
 
+/** The desktop timeline follows conversation activity, independent of pin and settle edits. */
+export function sortByThreadActivity<
+  T extends Pick<
+    EnvironmentThreadShell,
+    "id" | "environmentId" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+  >,
+>(threads: readonly T[]): T[] {
+  return threads
+    .map((thread) => ({ thread, at: resolveThreadActivityTimestampMs(thread) }))
+    .sort(
+      (a, b) =>
+        b.at - a.at ||
+        a.thread.environmentId.localeCompare(b.thread.environmentId) ||
+        a.thread.id.localeCompare(b.thread.id),
+    )
+    .map(({ thread }) => thread);
+}
+
 export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInput): string | null {
   if (thread.settledAt != null && toSortableTimestamp(thread.settledAt) !== null) {
     return thread.settledAt;
