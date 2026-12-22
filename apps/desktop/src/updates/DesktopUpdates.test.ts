@@ -227,9 +227,41 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("offers but does not download in the background on a metered network", () => {
+  it.effect.each([
+    ["t3codex", false, 1],
+    ["t3codex", true, 0],
+    ["other", false, 0],
+  ] as const)("Orbit Nightly downloads (repo %s, metered %s)", ([repo, metered, count]) => {
+    const version = "1.2.4-nightly.20261222.2";
     const harness = makeHarness({
-      metered: true,
+      platform: "win32",
+      appVersion: "1.2.4-nightly.20261222.1",
+      savedChannel: "nightly",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      appUpdateYml: `provider: github\nowner: 11Godlike11\nrepo: ${repo}\nchannel: nightly\n`,
+      alwaysOn: false,
+      metered,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 1);
+        assert.equal(harness.downloadCount(), count);
+        assert.deepEqual(harness.feedUrls(), []);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect.each([
+    ["on a metered network", { metered: true }],
+    ["on a machine that is not always on", { alwaysOn: false }],
+  ] as const)("offers but does not download in the background %s", ([, options]) => {
+    const harness = makeHarness({
+      ...options,
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
       downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
     });
@@ -599,6 +631,45 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect("an install whose archive is gone waits out a running check and downloads again", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const releaseCheck = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCheck)),
+          Effect.andThen(Effect.sync(() => harness.emit("update-available", { version: "1.2.4" }))),
+        ),
+        downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* nextPublishedState(() =>
+            harness.emit("update-downloaded", {
+              version: "1.2.4",
+              downloadedFile: "/cache/update",
+            }),
+          );
+          harness.deletedFiles.add("/cache/update");
+
+          const check = yield* updates.check("poll").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
+          const install = yield* updates.install.pipe(Effect.forkScoped);
+          yield* flushCallbacks;
+          yield* Deferred.succeed(releaseCheck, undefined);
+          yield* Fiber.join(check);
+
+          assert.isTrue((yield* Fiber.join(install)).accepted);
+          assert.equal(harness.downloadCount(), 1);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
 
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {
