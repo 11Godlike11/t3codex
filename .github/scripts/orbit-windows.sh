@@ -30,6 +30,21 @@ mkdir -p "$runtime"
   tar czf runtime.tar.gz "$target"
 )
 
+# Use upstream's production identifiers for source builds. Never source the
+# whole example file or import unrelated variables into the release job.
+for key in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL; do
+  value=$(sed -n "s/^$key=//p" .env.example)
+  if [[ -z "$value" || "$value" == *[[:space:]]* ]]; then
+    echo "Missing or ambiguous T3 Connect setting: $key" >&2
+    exit 1
+  fi
+  export "$key=$value"
+done
+[[ "$T3CODE_RELAY_URL" == https://relay.t3.codes && "$T3CODE_CLERK_PUBLISHABLE_KEY" == pk_live_* ]] || {
+  echo "Expected production T3 Connect configuration" >&2
+  exit 1
+}
+
 node scripts/update-release-package-versions.ts "$VERSION"
 vp run build:desktop:bundle
 vp run dist:desktop:artifact --platform win --target nsis --arch x64 \
@@ -38,6 +53,7 @@ vp run dist:desktop:artifact --platform win --target nsis --arch x64 \
 
 unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)
 test -s "$unpacked/T3 Code (Nightly).exe"
+node scripts/verify-orbit-connect.mjs "$unpacked/resources"
 feed="$unpacked/resources/app-update.yml"
 grep -Fx 'provider: github' "$feed"
 grep -Fx 'repo: t3codex' "$feed"
