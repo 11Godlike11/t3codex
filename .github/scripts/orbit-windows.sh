@@ -13,8 +13,8 @@ for px in 192 512; do cp "$RUNNER_TEMP/o$px.png" "$brand-web-icon-${px}x${px}.pn
 cp "$RUNNER_TEMP/o180.png" "$brand-web-apple-touch-180.png"
 cp "$RUNNER_TEMP/o1024.png" "$brand-universal-1024.png"
 
-# Keep the upstream WSL CLI at this source revision. The installer expects its
-# enclosing directory to carry the desktop's own version.
+# The packager checks the desktop version in the filename. Keep the verified
+# upstream bytes intact, including the stable t3-linux-x64 directory inside.
 runtime="$RUNNER_TEMP/orbit-wsl"
 mkdir -p "$runtime"
 (
@@ -25,9 +25,7 @@ mkdir -p "$runtime"
   curl -fLsS --retry 3 "$url/$source.tar.gz" -o "$source.tar.gz"
   curl -fLsS --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk -v f="$source.tar.gz" '$2 == f || $2 == "*"f {print}' SHA256SUMS | sha256sum --check -
-  tar xzf "$source.tar.gz"
-  if [[ "$target" != "$source" ]]; then mv "$source" "$target"; fi
-  tar czf runtime.tar.gz "$target"
+  if [[ "$target" != "$source" ]]; then mv "$source.tar.gz" "$target.tar.gz"; fi
 )
 
 # Use upstream's production identifiers for source builds. Never source the
@@ -48,7 +46,7 @@ done
 node scripts/update-release-package-versions.ts "$VERSION"
 vp run build:desktop:bundle
 vp run dist:desktop:artifact --platform win --target nsis --arch x64 \
-  --build-version "$VERSION" --wsl-runtime "$runtime/runtime.tar.gz" \
+  --build-version "$VERSION" --wsl-runtime "$runtime/t3-$VERSION-linux-x64.tar.gz" \
   --skip-build --verbose --keep-stage --output-dir "$PWD/publish"
 
 unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)
