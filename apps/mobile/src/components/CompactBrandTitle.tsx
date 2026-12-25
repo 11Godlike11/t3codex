@@ -5,9 +5,10 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
+import Svg, { Circle, Ellipse } from "react-native-svg";
 import { T3Wordmark } from "./T3Wordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
-import { resolveMobileStageLabel } from "../lib/mobileBranding";
+import { ORBIT_NAME, resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
@@ -37,13 +38,14 @@ export function CompactBrandTitle(
     stageLabel !== null &&
     (!props.fit || availableWidth === null || fullWidth === null || fullWidth <= availableWidth);
 
+  const orbit = Platform.OS === "android";
   const title = (
     <View
       onLayout={
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt`T3 Code, Threads`}
+      accessibilityLabel={orbit ? ORBIT_NAME : (props.accessibilityLabel ?? gt`T3 Code, Threads`)}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -53,15 +55,35 @@ export function CompactBrandTitle(
         props.fit && { flexShrink: 0 },
       ]}
     >
-      <T3Wordmark colorClassName="accent-icon" height={Math.round(15 * scale)} />
+      {orbit ? (
+        <Svg width={26 * scale} height={26 * scale} viewBox="0 0 32 32">
+          <Circle cx="16" cy="16" r="9" fill="none" stroke="#72918e" strokeWidth="2" />
+          <Ellipse
+            cx="16"
+            cy="16"
+            rx="14"
+            ry="4"
+            rotation={-35}
+            origin="16,16"
+            stroke="#72918e"
+            strokeWidth="1.6"
+            fill="none"
+          />
+          <Circle cx="23" cy="10" r="2.6" fill="#25b898" />
+        </Svg>
+      ) : (
+        <T3Wordmark colorClassName="accent-icon" height={Math.round(15 * scale)} />
+      )}
       {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}
       <Text
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className="font-t3-medium text-foreground-muted"
+        className={
+          orbit ? "font-t3-medium text-foreground" : "font-t3-medium text-foreground-muted"
+        }
         style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
       >
-        {WORDMARK_SUFFIX}
+        {orbit ? ORBIT_NAME : WORDMARK_SUFFIX}
       </Text>
       {showStage ? (
         <View

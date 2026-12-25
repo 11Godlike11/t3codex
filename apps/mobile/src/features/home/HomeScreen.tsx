@@ -1,3 +1,5 @@
+import type { OrbitHeading } from "../threads/orbitTimeline";
+import { OrbitSection } from "../threads/OrbitSection";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -200,7 +202,7 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
+type HomeListItem = OrbitHeading | ThreadListRowItem | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -423,6 +425,18 @@ export function HomeScreen(props: HomeScreenProps) {
   })();
 
   const projectScopeKey = props.selectedProjectKey;
+  const projectFilterOptions = useMemo(
+    () =>
+      pickableProjectGroups(
+        sortHomeProjectScopes({
+          scopes: projectScopes,
+          threads: props.threads,
+          pendingTasks: [],
+          projectSortOrder: "updated_at",
+        }),
+      ).map((scope) => ({ key: scope.key, label: scope.title })),
+    [projectScopes, props.threads],
+  );
   // An archived project's filter reads as all projects, matching the filter menu.
   const scopedProjectGroup = findHomeProjectScope(
     pickableProjectGroups(projectScopes),
@@ -459,6 +473,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
   const [noticeClearance, setNoticeClearance] = useState(0);
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [allProjects, setAllProjects] = useState(false);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${projectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
@@ -524,10 +540,12 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     layout: threadListLayout,
     items: threadListItems,
+    displayItems,
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
+    orbit: Platform.OS === "android" && (workingShelfEnabled || boringSidebarEnabled),
     threads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
@@ -598,7 +616,7 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const homeListItems = insertThreadListShelfSpacer(displayItems);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -634,7 +652,7 @@ export function HomeScreen(props: HomeScreenProps) {
     estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    hasShelves: homeListItems !== threadListItems,
+    hasShelves: homeListItems !== displayItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
@@ -681,6 +699,19 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   };
   const renderRow = (item: HomeListItem) => {
+    if (item.type === "orbit-heading")
+      return (
+        <OrbitSection
+          item={item}
+          projects={projectFilterOptions}
+          selected={scopedProjectGroup?.key ?? null}
+          select={props.onProjectChange}
+          expanded={projectsExpanded}
+          toggle={() => setProjectsExpanded((value) => !value)}
+          showAll={allProjects}
+          toggleAll={() => setAllProjects((value) => !value)}
+        />
+      );
     if (item.type === "list-shelf-spacer") {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
     }
@@ -891,6 +922,10 @@ export function HomeScreen(props: HomeScreenProps) {
 
   // extraData changes invalidate every visible row; keep reorder support on items and the snooze minute in rows to limit updates.
   const extraData = {
+    projectsExpanded,
+    allProjects,
+    projectFilterOptions,
+    orbitSelection: scopedProjectGroup?.key ?? null,
     jumpHintByKey,
     listedThreadGroups,
     snoozeMenuLocale,
@@ -1029,17 +1064,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
+          projects={projectFilterOptions}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}

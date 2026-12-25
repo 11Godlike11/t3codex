@@ -2,6 +2,10 @@ name: Orbit Nightly
 on:
   push:
     branches: [codex/nightly]
+    paths-ignore:
+      - "apps/mobile/**"
+      - ".github/workflows/orbit-android.yml"
+      - ".github/workflows/orbit.yml"
   workflow_dispatch:
 
 permissions:

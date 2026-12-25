@@ -1,3 +1,5 @@
+import { ORBIT_NAME } from "../../lib/mobileBranding";
+import { SymbolView } from "./AppSymbol";
 import { useGT } from "gt-react-native";
 import { Box, Icon, RNHostView } from "@expo/ui/jetpack-compose";
 import { size } from "@expo/ui/jetpack-compose/modifiers";
@@ -138,13 +140,14 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  const orbit = props.title === ORBIT_NAME && search !== undefined;
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
       onPressAction={({ nativeEvent }) => filter.onSelect(nativeEvent.event)}
     >
       {(open) =>
-        searching ? (
+        searching || orbit ? (
           <AndroidHeaderIconButton
             accessibilityLabel={filter.accessibilityLabel}
             icon={
@@ -184,6 +187,28 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             onPress={search.onClose}
           />
           {search.field}
+          {filterMenu}
+        </View>
+      ) : orbit ? (
+        <View className="flex-row items-center gap-2 pl-4 pr-1" style={{ height }}>
+          <View className="max-w-[42%] justify-center">{props.titleContent}</View>
+          <Pressable
+            accessibilityLabel={search.accessibilityLabel}
+            accessibilityRole="button"
+            onPress={search.onOpen}
+            className="min-h-12 flex-1 justify-center active:opacity-70"
+          >
+            <View className="h-10 flex-row items-center gap-2 rounded-full bg-subtle px-3">
+              <SymbolView
+                name="magnifyingglass"
+                size={17}
+                tintColorClassName="accent-foreground-muted"
+              />
+              <AppText numberOfLines={1} className="shrink text-sm text-foreground-muted">
+                {search.accessibilityLabel}
+              </AppText>
+            </View>
+          </Pressable>
           {filterMenu}
         </View>
       ) : (

@@ -1,3 +1,4 @@
+import { buildOrbitLayout, assembleOrbitTimeline } from "./orbitTimeline";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
   areAllVisibleThreadsSelected,
@@ -1626,5 +1627,90 @@ describe("thread multi-select state and bulk action planning", () => {
       "queued",
       "legacy",
     ]);
+  });
+});
+
+describe("Orbit Android timeline", () => {
+  const first = ProjectId.make("one"),
+    second = ProjectId.make("two");
+  const thread = (id: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({ id: ThreadId.make(id), title: id, projectId: first, ...overrides });
+  function rows(threads: EnvironmentThreadShell[], filter = false) {
+    const layout = buildOrbitLayout({
+      threads,
+      environmentId: null,
+      projectRefs: filter ? [{ environmentId, projectId: first }] : null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: false,
+    });
+    return assembleOrbitTimeline(
+      layout.orbit,
+      buildThreadListRowItems({
+        ...layout,
+        pendingTasks: filter ? [] : [makePendingTask("queued")],
+      }),
+      {},
+    );
+  }
+  it("keeps live pins ahead of drafts, restores pins, and scopes keyboard order to visible projects", () => {
+    const a = thread("a", { pinnedAt: NOW, pinOrderKey: "a0" });
+    const b = thread("b", { pinnedAt: NOW, pinOrderKey: "a1", remoteWorking: true });
+    const req = thread("request", {
+      projectId: second,
+      settledOverride: "settled",
+      hasPendingApprovals: true,
+    });
+    const work = thread("work", {
+      remoteWorking: true,
+      latestUserMessageAt: "2020-01-01T00:00:00.000Z",
+    });
+    const latest = thread("new", { latestUserMessageAt: NOW, projectId: second });
+    const all = rows([a, b, req, work, latest]);
+    const jump = all.filter((row) => row.type !== "orbit-heading");
+    expect(all.flatMap((row) => (row.type === "orbit-heading" ? [row.section] : []))).toEqual([
+      "attention",
+      "working",
+      "drafts",
+      "pinned",
+      "projects",
+      "recent",
+    ]);
+    expect(
+      jump.filter((row) => row.type === "list-thread" && row.item.thread.id === b.id),
+    ).toHaveLength(1);
+    expect(threadJumpTarget(jump, "thread.jump.1")).toMatchObject({ item: { thread: req } });
+    const filtered = rows([a, b, req, work, latest], true).filter(
+      (row) => row.type === "list-thread",
+    );
+    expect(filtered.map((row) => row.item.thread.id).sort()).toEqual(["a", "b", "work"]);
+    const done = rows([
+      a,
+      { ...b, remoteWorking: false },
+      { ...work, remoteWorking: false },
+      latest,
+    ]);
+    expect(done.flatMap((row) => (row.type === "list-thread" ? [row.item.thread.id] : []))).toEqual(
+      ["a", "b", "new", "work"],
+    );
+  });
+  it("keeps user input above background runs and excludes archived or other machines' namesake projects", () => {
+    const input = thread("input", { hasPendingUserInput: true, remoteWorking: true });
+    const work = thread("work", { remoteWorking: true });
+    const list = rows(
+      [
+        work,
+        input,
+        thread("old", { archivedAt: NOW, hasPendingApprovals: true }),
+        thread("elsewhere", {
+          environmentId: EnvironmentId.make("other"),
+          hasPendingApprovals: true,
+        }),
+      ],
+      true,
+    );
+    expect(list.flatMap((row) => (row.type === "list-thread" ? [row.item.thread.id] : []))).toEqual(
+      ["input", "work"],
+    );
   });
 });

@@ -1426,7 +1426,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                 ) : (
                   <View>
                     <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
-                    {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+                    {Platform.OS !== "android" &&
+                    THREAD_LIST_ROW_DIVIDERS &&
+                    props.showTrailingDivider !== false ? (
                       <View className="ml-5 h-px bg-border-subtle" />
                     ) : null}
                   </View>
@@ -2633,6 +2635,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         interactionOpacity={rowAppearance.interactionOpacity}
         className={cn(
           rowBackgroundClassName,
+          Platform.OS === "android" && "min-h-12 justify-center",
           grouped && "min-h-[44px] justify-center android:min-h-[48px]",
         )}
         accessibilityHint={
@@ -2660,7 +2663,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ) : (
           <View>
             <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
-            {THREAD_LIST_ROW_DIVIDERS &&
+            {Platform.OS !== "android" &&
+            THREAD_LIST_ROW_DIVIDERS &&
             props.showTrailingDivider !== false &&
             (!grouped || props.groupEnd) ? (
               <View className="ml-5 h-px bg-border-subtle" />

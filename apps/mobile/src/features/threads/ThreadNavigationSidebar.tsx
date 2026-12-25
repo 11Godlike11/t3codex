@@ -1,3 +1,5 @@
+import type { OrbitHeading } from "./orbitTimeline";
+import { OrbitSection } from "./OrbitSection";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -121,6 +123,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
 type SidebarListItem =
+  | OrbitHeading
   | ThreadListRowItem
   | ThreadListShelfSpacerItem
   | {
@@ -296,6 +299,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   }, [projects]);
 
   const [noticeClearance, setNoticeClearance] = useState(0);
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [allProjects, setAllProjects] = useState(false);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const listActive = tabActive && props.visible;
   const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
@@ -367,10 +372,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const {
     layout: threadListLayout,
     items: threadListItems,
+    displayItems,
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
+    orbit: Platform.OS === "android" && (workingShelfEnabled || boringSidebarEnabled),
     threads: launchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
@@ -417,7 +424,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const baseListItems: readonly Exclude<SidebarListItem, ThreadListShelfSpacerItem>[] =
     settledShelfExpanded && threadListLayout.hiddenSettledCount > 0
       ? [
-          ...threadListItems,
+          ...displayItems,
           {
             type: "list-show-more",
             key: "list-show-more",
@@ -429,7 +436,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 : {}),
           },
         ]
-      : threadListItems;
+      : displayItems;
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
@@ -511,6 +518,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   // Recycle equality needs project/search data for titles and favicons; keep reorder support on items and the snooze minute in rows to limit updates.
   const listExtraData = {
+    projectsExpanded,
+    allProjects,
+    projectFilterOptions,
+    orbitSelection: selectedProjectKey,
     jumpHintByKey,
     snoozeMenuLocale,
     activeNewTask,
@@ -561,6 +572,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     );
   };
   const renderListRow = (item: SidebarListItem) => {
+    if (item.type === "orbit-heading")
+      return (
+        <OrbitSection
+          item={item}
+          projects={projectFilterOptions}
+          selected={selectedProjectKey}
+          select={setSelectedProjectKey}
+          expanded={projectsExpanded}
+          toggle={() => setProjectsExpanded((value) => !value)}
+          showAll={allProjects}
+          toggleAll={() => setAllProjects((value) => !value)}
+        />
+      );
     switch (item.type) {
       case "list-shelf-spacer":
         return <ThreadListShelfSpacer store={shelfAnchor.store} />;
@@ -776,7 +800,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const header = (
     <WorkspaceListHeader
-      accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
+      accessibilityLabel={gt`${{ appName: Platform.OS === "android" ? "Orbit" : "T3 Code" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       search={{
@@ -921,9 +945,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     );
   }
 
-  // Android: the bar floats below the list.
+  // Keep the search and environment controls above live work.
   return (
     <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
+      {header}
       <View
         ref={bindContainer}
         className="flex-1"
@@ -976,7 +1001,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         )}
         {recentSearchesOverlay}
       </View>
-      {header}
       <ThreadUndoNotice
         visible={props.visible}
         onOpenThread={props.onOpenThread}

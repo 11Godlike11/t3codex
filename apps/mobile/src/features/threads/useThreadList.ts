@@ -1,3 +1,4 @@
+import { assembleOrbitTimeline, buildOrbitLayout } from "./orbitTimeline";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   buildBoringProjectFolderScopes,
@@ -162,6 +163,7 @@ function observeInbox(
  * its own memo boundary to preserve the list's identity during unrelated navigation renders.
  */
 export function useThreadList(input: {
+  readonly orbit?: boolean;
   readonly threads: LayoutInput["threads"];
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
@@ -190,7 +192,8 @@ export function useThreadList(input: {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
-  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
+  const orbit = input.orbit === true && !input.searchQuery.trim();
+  const activeReorderDisabled = orbit || workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -284,72 +287,72 @@ export function useThreadList(input: {
     visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
   });
   const { isListed, unloadedCount } = olderSettledShelf;
-  const layout = useMemo(
-    () =>
-      buildThreadListItems({
-        pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
-        environmentId: input.environmentId,
-        projectRefs: input.projectRefs,
-        searchQuery: input.searchQuery,
-        messageMatches: input.searchMatches,
-        ...(input.projectTitleByKey === undefined
-          ? {}
-          : { projectTitleByKey: input.projectTitleByKey }),
-        ...(input.environmentLabelById === undefined
-          ? {}
-          : { environmentLabelById: input.environmentLabelById }),
-        queuedThreadKeys: input.queuedThreadKeys,
-        settledLimit: input.settledLimit,
-        now: layoutTime,
-        workingShelfEnabled,
-        workingShelfExpanded: input.workingShelfExpanded,
-        projectFolders,
-        inboxReturnAt: inbox.returnedAt,
-        isWorking: inbox.isWorking,
-        snoozedShelfExpanded: input.snoozedShelfExpanded,
-        settledShelfExpanded: input.settledShelfExpanded,
-        selectedThreadKey: input.selectedThreadKey,
-        toggledGroupKeys: input.toggledGroupKeys,
-        isListedSettled: isListed,
-        unloadedSettledCount: unloadedCount(
-          threads.filter(
-            (thread) =>
-              thread.archivedAt === null &&
-              scopes.some(
-                (scope) =>
-                  scope.environmentId === thread.environmentId &&
-                  (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
-              ),
-          ),
-        ),
-      }),
-    [
-      input.pendingOrder,
-      threads,
-      input.environmentId,
-      input.projectRefs,
-      input.searchQuery,
-      input.searchMatches,
-      input.projectTitleByKey,
-      input.environmentLabelById,
-      input.queuedThreadKeys,
-      input.settledLimit,
-      layoutTime,
+  const layout = useMemo(() => {
+    const data: LayoutInput = {
+      pendingOrder: input.pendingOrder,
+      threads: threads.filter((thread) => thread.archivedAt === null),
+      environmentId: input.environmentId,
+      projectRefs: input.projectRefs,
+      searchQuery: input.searchQuery,
+      messageMatches: input.searchMatches,
+      ...(input.projectTitleByKey === undefined
+        ? {}
+        : { projectTitleByKey: input.projectTitleByKey }),
+      ...(input.environmentLabelById === undefined
+        ? {}
+        : { environmentLabelById: input.environmentLabelById }),
+      queuedThreadKeys: input.queuedThreadKeys,
+      settledLimit: input.settledLimit,
+      now: layoutTime,
       workingShelfEnabled,
-      input.workingShelfExpanded,
+      workingShelfExpanded: input.workingShelfExpanded,
       projectFolders,
-      inbox.returnedAt,
-      inbox.isWorking,
-      input.snoozedShelfExpanded,
-      input.settledShelfExpanded,
-      input.selectedThreadKey,
-      input.toggledGroupKeys,
-      isListed,
-      unloadedCount,
-      scopes,
-    ],
-  );
+      inboxReturnAt: inbox.returnedAt,
+      isWorking: inbox.isWorking,
+      snoozedShelfExpanded: input.snoozedShelfExpanded,
+      settledShelfExpanded: input.settledShelfExpanded,
+      selectedThreadKey: input.selectedThreadKey,
+      toggledGroupKeys: input.toggledGroupKeys,
+      isListedSettled: isListed,
+      unloadedSettledCount: unloadedCount(
+        threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            scopes.some(
+              (scope) =>
+                scope.environmentId === thread.environmentId &&
+                (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+            ),
+        ),
+      ),
+    };
+    return orbit ? buildOrbitLayout(data) : { ...buildThreadListItems(data), orbit: null };
+  }, [
+    orbit,
+    input.pendingOrder,
+    threads,
+    input.environmentId,
+    input.projectRefs,
+    input.searchQuery,
+    input.searchMatches,
+    input.projectTitleByKey,
+    input.environmentLabelById,
+    input.queuedThreadKeys,
+    input.settledLimit,
+    layoutTime,
+    workingShelfEnabled,
+    input.workingShelfExpanded,
+    projectFolders,
+    inbox.returnedAt,
+    inbox.isWorking,
+    input.snoozedShelfExpanded,
+    input.settledShelfExpanded,
+    input.selectedThreadKey,
+    input.toggledGroupKeys,
+    isListed,
+    unloadedCount,
+    scopes,
+  ]);
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
     layout.listedSettledThreads,
@@ -421,7 +424,30 @@ export function useThreadList(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
+  const displayItems = useMemo(
+    () =>
+      layout.orbit
+        ? assembleOrbitTimeline(layout.orbit, items, {
+            snoozeLabelNow: threadListMinute(input.now),
+            queuedThreadKeys: input.queuedThreadKeys,
+            resolve: messages,
+          })
+        : items,
+    [layout, items, input.now, input.queuedThreadKeys, messages],
+  );
+  const orderedItems = useMemo(
+    () =>
+      displayItems === items ? items : displayItems.filter((row) => row.type !== "orbit-heading"),
+    [displayItems, items],
+  );
+  return {
+    layout,
+    items: orderedItems,
+    displayItems,
+    contentOnlyThreadKeys,
+    olderSettledShelf,
+    olderSettledFailed,
+  };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();

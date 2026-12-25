@@ -2,7 +2,9 @@ import { useRef } from "react";
 import type { ThreadListRowItem } from "./threadList";
 import type { ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
 
+import type { OrbitHeading } from "./orbitTimeline";
 type ScrollAnchorItem =
+  | OrbitHeading
   | ThreadListRowItem
   | ThreadListShelfSpacerItem
   | { readonly type: "list-show-more"; readonly key: string };

@@ -6,9 +6,30 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import { DEFAULT_THREAD_SWIPES } from "@t3tools/client-runtime/state/thread-list";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { Platform } from "react-native";
 import { useMemo } from "react";
 
 import { mobilePreferencesAtom } from "../../state/preferences";
+
+export const defaultThreadRows: typeof MOBILE_DEFAULT_STORED_LAYOUT =
+  Platform.OS === "android"
+    ? {
+        top: ["projectIcon", "title:truncate", "time"],
+        middle: [],
+        bottom: [],
+        hidden: [
+          "environment:wide",
+          "projectName",
+          "branch:wide",
+          "terminals",
+          "subagents",
+          "issues",
+          "pullRequest",
+          "agents",
+        ],
+        keep: [],
+      }
+    : MOBILE_DEFAULT_STORED_LAYOUT;
 
 const EMPTY_LAYOUT = {};
 
@@ -21,11 +42,7 @@ export function useThreadRowLayout() {
   );
   // The thread list does not track terminals, so the item never takes a line here.
   return useMemo(
-    () =>
-      withoutSidebarRowItem(
-        resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
-      ),
+    () => withoutSidebarRowItem(resolveSidebarRowLayout(stored, defaultThreadRows), "terminals"),
     [stored],
   );
 }

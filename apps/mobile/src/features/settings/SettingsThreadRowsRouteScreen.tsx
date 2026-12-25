@@ -1,3 +1,4 @@
+import { defaultThreadRows } from "../threads/thread-row-layout";
 import {
   changeThreadSwipe,
   hasDefaultThreadSwipes,
@@ -9,7 +10,6 @@ import { SettingsRow } from "./components/SettingsRow";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
-  MOBILE_DEFAULT_STORED_LAYOUT,
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
   insertSidebarRowSpacer,
@@ -278,7 +278,7 @@ export function SettingsThreadRowsRouteScreen() {
   ] as const;
   const layout = resolveSidebarRowLayout(
     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
-    MOBILE_DEFAULT_STORED_LAYOUT,
+    defaultThreadRows,
   );
   // The thread list does not track terminals, so the preview leaves them out as the list does.
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
@@ -287,10 +287,8 @@ export function SettingsThreadRowsRouteScreen() {
     void save({
       transform: (current) => ({
         threadRowLayout: storedSidebarRowLayout(
-          change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
-          ),
-          MOBILE_DEFAULT_STORED_LAYOUT,
+          change(resolveSidebarRowLayout(current.threadRowLayout ?? {}, defaultThreadRows)),
+          defaultThreadRows,
         ),
         threadRowLayoutSetAt: editedAt(current),
       }),
@@ -497,7 +495,7 @@ export function SettingsThreadRowsRouteScreen() {
             label={gt`Reset to default`}
             tone="text"
             fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
+            disabled={!ready || isDefaultSidebarRowLayout(layout, defaultThreadRows)}
             onPress={() => {
               void save({
                 transform: (current) => ({

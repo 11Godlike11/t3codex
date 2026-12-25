@@ -7,3 +7,5 @@ export function resolveMobileStageLabel(appVariant: unknown): MobileStageLabel |
   if (appVariant === "preview") return "Nightly";
   return null;
 }
+
+export const ORBIT_NAME = "Orbit";
