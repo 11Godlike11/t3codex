@@ -10,7 +10,20 @@ import * as Fiber from "effect/Fiber";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { AtomCommand } from "./runtime.ts";
-import { previewFileMimeType, runAttachmentUploadCycle } from "./attachments.ts";
+import {
+  directFileAttachmentUploadBytes,
+  previewFileMimeType,
+  runAttachmentUploadCycle,
+} from "./attachments.ts";
+
+it("allows large remote files only with a negotiated chunked upload limit", () => {
+  const legacy = 50 * 1024 ** 2;
+  const large = 2 * 1024 ** 3;
+  expect(directFileAttachmentUploadBytes(legacy, false, large)).toBe(large);
+  expect(directFileAttachmentUploadBytes(legacy, false, large * 2)).toBe(large);
+  expect(directFileAttachmentUploadBytes(large, false)).toBe(legacy);
+  expect(directFileAttachmentUploadBytes(large, true)).toBe(large);
+});
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;

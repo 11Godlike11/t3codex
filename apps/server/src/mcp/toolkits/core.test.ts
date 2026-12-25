@@ -312,7 +312,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     expect(
       htmlRenderFromToolItem({ toolName: "mcp__t3-code__html_render", output: result.content }),
     ).toEqual(reference);
-    // Only a full-access thread may have the server read a file for it.
+    // An unrelated absolute path must remain unavailable to a supervised thread.
     const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope, html?: string) =>
       server
         .callTool({
@@ -331,7 +331,9 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         );
     const fullAccess = { ...scope, thread: { ...scope.thread!, threadId: fullAccessThreadId } };
     for (const name of ["html_preview", "html_render"]) {
-      expect(yield* byPath(name, scope), name).toContain("only full-access threads");
+      expect(yield* byPath(name, scope), name).toMatch(
+        /not a readable HTML document|no workspace is available/,
+      );
       expect(yield* byPath(name, fullAccess), name).toContain("does not exist");
       // A blank html beside a path is not a second page.
       expect(yield* byPath(name, fullAccess, " "), name).toContain("does not exist");
@@ -364,7 +366,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     for (const name of ["html_preview", "html_render"]) {
       for (const html of localImagePages) {
         expect(yield* withLocalImage(name, scope, html), `${name}: ${html}`).toContain(
-          "Only full-access threads may pass a local image path",
+          "Use an image inside the current workspace",
         );
       }
     }

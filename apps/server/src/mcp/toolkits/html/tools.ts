@@ -16,6 +16,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const Html = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000));
@@ -25,7 +26,7 @@ const HtmlPath = Schema.String.annotate({
 });
 
 const PAGE_RULES = [
-  "Self-contained: inline <style> and <script>. Local images as absolute paths are inlined in full-access threads. Remote URLs load as-is.",
+  "Self-contained: inline <style> and <script>. Local HTML and images can use absolute paths within this workspace. Paths outside it require full access. Remote URLs load as-is.",
   "Relative paths do not load; embed fonts and other local files as data: URIs.",
   "Let content set height: vh, vb, vmax and their s/d/l variants are rejected; height:100% on html/body loops.",
 ].join(" ");
@@ -69,6 +70,7 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,
+    ProjectService.ProjectService,
   ],
 })
   .annotate(Tool.Title, "Preview HTML")
@@ -107,6 +109,7 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,
+    ProjectService.ProjectService,
   ],
 })
   .annotate(Tool.Title, "Render HTML")

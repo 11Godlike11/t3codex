@@ -88,6 +88,50 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reads only the calling workspace's HTML and images in supervised renders", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const renderer = yield* HtmlRender.HtmlRender;
+      const parent = yield* fs.makeTempDirectoryScoped();
+      const workspaceRoot = path.join(parent, "project");
+      yield* fs.makeDirectory(workspaceRoot);
+      const localImages = { workspaceRoot };
+      const png = path.join(workspaceRoot, "plot.png");
+      const page = path.join(workspaceRoot, "page.html");
+      const html = `<!doctype html><img src="${png}">`;
+      yield* fs.writeFile(png, PNG_BYTES);
+      yield* fs.writeFileString(page, html);
+      expect(yield* renderer.prepare(html, localImages)).toContain("data:image/png;base64,");
+      const show = (file: string) =>
+        renderer.publish({
+          localImages,
+          threadId: ThreadId.make("thread-preview"),
+          path: file,
+          title: "X",
+          height: 200,
+        });
+      expect((yield* show(page)).title).toBe("X");
+      const outside = path.join(parent, "other.png");
+      yield* fs.writeFile(outside, PNG_BYTES);
+      const hidden = path.join(workspaceRoot, ".private.png");
+      yield* fs.writeFile(hidden, PNG_BYTES);
+      const denied = [outside, hidden, workspaceRoot + "/../other.png"];
+      if (symlinksSupported) {
+        const link = path.join(workspaceRoot, "link.png");
+        yield* fs.symlink(outside, link);
+        denied.push(link);
+      }
+      for (const file of denied) {
+        const error = yield* renderer.prepare(`<img src="${file}">`, localImages).pipe(Effect.flip);
+        expect(error._tag).toBe("HtmlRenderImagesNotFoundError");
+      }
+      const other = path.join(parent, "private.html");
+      yield* fs.writeFileString(other, html);
+      expect((yield* show(other).pipe(Effect.flip))._tag).toBe("HtmlRenderFileError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("inlines local images by absolute path and leaves URLs and relative paths alone", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

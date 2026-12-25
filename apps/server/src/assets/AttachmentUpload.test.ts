@@ -2,6 +2,13 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as Context from "effect/Context";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import { layerAttachmentUploadRoute } from "../http.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -31,6 +38,7 @@ import {
   FreeDiskBytes,
   issueAttachmentUploadUrl,
   storeAttachmentUpload,
+  UPLOAD_CHUNK_BYTES,
   validateAttachmentUploadToken,
 } from "./AttachmentUpload.ts";
 
@@ -195,6 +203,63 @@ describe("AttachmentUpload", () => {
       yield* deletePendingAttachment(issued.attachmentId);
       expect(yield* fileSystem.readDirectory(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("assembles a signed remote file over 50 MiB only after contiguous chunks", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sizeBytes = 7 * UPLOAD_CHUNK_BYTES + 3;
+      const issued = yield* issueAttachmentUploadUrl({
+        type: "file",
+        name: "remote.bin",
+        mimeType: "application/octet-stream",
+        sizeBytes,
+      });
+      expect(issued.chunkBytes).toBe(UPLOAD_CHUNK_BYTES);
+      const token = issued.relativeUrl.slice(ATTACHMENT_UPLOAD_ROUTE_PREFIX.length + 1);
+      const claims = yield* validateAttachmentUploadToken(token);
+      if (!claims) throw new Error("Expected upload claims");
+      const target = path.join(config.attachmentsDir, `${issued.attachmentId}.bin`);
+      const chunk = new Uint8Array(UPLOAD_CHUNK_BYTES);
+      const send = (offset: number, bytes = chunk) =>
+        storeAttachmentUpload(claims, Stream.make(bytes), offset);
+      expect(yield* send(UPLOAD_CHUNK_BYTES)).toMatchObject({ status: 409 });
+      expect(yield* send(1)).toMatchObject({ status: 400 });
+      expect(yield* send(0, new Uint8Array(2))).toMatchObject({ status: 400 });
+      const services = yield* Layer.build(
+        HttpRouter.serve(layerAttachmentUploadRoute, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+      );
+      const client = Context.get(services, HttpClient.HttpClient);
+      const post = (offset: number, body: Uint8Array<ArrayBuffer>) =>
+        client.execute(
+          HttpClientRequest.post(`${issued.relativeUrl}?offset=${offset}`, {
+            headers: { "x-forwarded-for": "203.0.113.4" },
+            body: HttpBody.uint8Array(body, "application/octet-stream"),
+          }),
+        );
+      for (let i = 0; i < 7; i++) {
+        chunk.fill(i);
+        expect((yield* post(i * UPLOAD_CHUNK_BYTES, chunk)).status).toBe(204);
+        expect(yield* fs.exists(target)).toBe(false);
+        expect(yield* send(i * UPLOAD_CHUNK_BYTES)).toMatchObject({ status: 409 });
+      }
+      expect((yield* post(7 * UPLOAD_CHUNK_BYTES, new Uint8Array([7, 8, 9]))).status).toBe(204);
+      const bytes = yield* fs.readFile(target);
+      expect(bytes.length).toBe(sizeBytes);
+      for (let i = 0; i < 7; i++) expect(bytes[i * UPLOAD_CHUNK_BYTES]).toBe(i);
+      expect(Array.from(bytes.subarray(-3))).toEqual([7, 8, 9]);
+      expect(yield* send(0)).toEqual({ ok: true });
+      yield* deletePendingAttachment(issued.attachmentId);
+      expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual([]);
+    }).pipe(
+      Effect.provideService(FreeDiskBytes, () => Effect.succeed(8 * 1024 ** 3)),
+      Effect.provide(layerTest),
+    ),
   );
 
   it.effect("removes partial streamed uploads that exceed their signed size", () =>

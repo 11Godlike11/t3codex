@@ -956,13 +956,16 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped();
         const site = path.join(root, "site");
-        for (const directory of ["site/img", "src", "templates"]) {
+        for (const directory of ["site/img", "site/preview-data", "src", "templates"]) {
           yield* fs.makeDirectory(path.join(root, directory), { recursive: true });
         }
         for (const name of [
           "site/page.html",
           "site/app.js",
           "site/img/logo.png",
+          "site/preview-data/table.csv",
+          "site/preview-data/.private.json",
+          "site/config.json",
           "src/main.js",
           "templates/page.html",
         ]) {
@@ -988,7 +991,23 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
           return suffix.slice(0, suffix.indexOf("/"));
         });
+        yield* fs.symlink(
+          path.join(site, "config.json"),
+          path.join(site, "preview-data", "link.json"),
+        );
         const token = yield* tokenFor("page.html");
+        expect(yield* resolveAsset(token, "preview-data/table.csv")).toMatchObject({
+          kind: "file",
+          mimeType: "text/plain",
+        });
+        for (const name of [
+          "config.json",
+          "preview-data/.private.json",
+          "preview-data/link.json",
+          "preview-data/../config.json",
+        ]) {
+          expect(yield* resolveAsset(token, name), name).toBeNull();
+        }
         for (const name of ["page.html", "app.js", "alias.js", "img/logo.png"]) {
           expect(yield* resolveAsset(token, name), name).toMatchObject({ kind: "file" });
         }

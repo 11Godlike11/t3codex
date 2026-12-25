@@ -142,7 +142,10 @@ class TestXmlHttpRequest {
     this.listeners.set(event, listener);
   }
 
-  send(): void {}
+  body?: Blob;
+  send(body: Blob): void {
+    this.body = body;
+  }
 
   abort(): void {
     this.listeners.get("abort")?.();
@@ -288,6 +291,39 @@ describe("attachmentUploadQueue", () => {
       getUploadedAttachments({ environmentId: firstEnvironment, images })?.map((image) => image.id),
     ).toEqual(["pending-test-3", "pending-test-2"]);
     expect(TestXmlHttpRequest.requests).toHaveLength(3);
+  });
+
+  it("sends negotiated chunks in order and reports progress across the entire file", async () => {
+    const image = makeFile("remote");
+    mocks.readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "https://relay.test/",
+      target: { _tag: "RelayConnectionTarget" },
+    });
+    mocks.runAtomCommand.mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        attachmentId: "pending-remote",
+        relativeUrl: "/api/attachments/upload/token",
+        expiresAt: 1,
+        chunkBytes: 2,
+      },
+    });
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await Promise.resolve();
+    const settled = awaitAttachmentUploads([image.id]);
+    const first = TestXmlHttpRequest.requests[0]!;
+    expect(first.url).toContain("?offset=0");
+    expect(first.body?.size).toBe(2);
+    first.progress(1, 2);
+    expect(readAttachmentUpload(image.id)).toMatchObject({ status: "uploading", progress: 1 / 3 });
+    first.complete();
+    await Promise.resolve();
+    const last = TestXmlHttpRequest.requests[1]!;
+    expect(last.url).toContain("?offset=2");
+    expect(last.body?.size).toBe(1);
+    last.complete();
+    await settled;
+    expect(readAttachmentUpload(image.id)).toMatchObject({ status: "ready" });
   });
 
   it("uploads images immediately and sends attachment references", async () => {

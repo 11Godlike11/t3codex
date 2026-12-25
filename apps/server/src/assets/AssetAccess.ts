@@ -122,11 +122,16 @@ const PREVIEW_ASSET_EXTENSIONS = new Set([
   ".woff2",
 ]);
 
+// A page can fetch its own published datasets, without treating arbitrary project
+// JSON, text or configuration files as browser resources.
+const isPreviewData = (filePath: string) =>
+  /^preview-data[\\/].+\.(?:csv|tsv|json|txt)$/i.test(filePath) && !filePath.includes(":");
+
 const isPreviewDependencyPath = (filePath: string, path: Path.Path) =>
   filePath.length > 0 &&
   !filePath.includes("\0") &&
   !filePath.split(/[\\/]/).some((segment) => segment.startsWith(".")) &&
-  PREVIEW_ASSET_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+  (PREVIEW_ASSET_EXTENSIONS.has(path.extname(filePath).toLowerCase()) || isPreviewData(filePath));
 
 const AssetClaimsSchema = Schema.Union([
   Schema.Struct({
@@ -1195,7 +1200,22 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     previewBaseRelativePath: claims.baseRelativePath,
     previewEntry: decodedPath === claims.entryFileName,
   });
-  return workspaceFile
-    ? ({ kind: "file", path: workspaceFile, renderIntent: "file-preview" } satisfies ResolvedAsset)
-    : null;
+  if (!workspaceFile) return null;
+  if (/\.(?:csv|tsv|json|txt)$/i.test(workspaceFile)) {
+    if (!isPreviewData(decodedPath) || claims.entryFileName === undefined) return null;
+    const file = yield* openMediaFile(workspaceFile).pipe(Effect.orElseSucceed(() => null));
+    if (!file || file.info.nlink !== 1n) return null;
+    return {
+      kind: "file",
+      path: workspaceFile,
+      file,
+      renderIntent: "file-preview",
+      mimeType: /\.json$/i.test(workspaceFile) ? "application/json" : "text/plain",
+    } satisfies ResolvedAsset;
+  }
+  return {
+    kind: "file",
+    path: workspaceFile,
+    renderIntent: "file-preview",
+  } satisfies ResolvedAsset;
 });

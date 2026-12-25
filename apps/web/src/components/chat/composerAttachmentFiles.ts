@@ -50,6 +50,7 @@ export function environmentFileUploadLimit(
         : directFileAttachmentUploadBytes(
             advertised.maxUploadBytes,
             isDirectUploadConnection(connection, advertised.tailscalePeer),
+            advertised.maxChunkedUploadBytes,
           ),
     indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
   };

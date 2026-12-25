@@ -12,6 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import type * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -36,6 +37,28 @@ import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
 export const ATTACHMENT_UPLOAD_ROUTE_PREFIX = "/api/attachments/upload";
+
+export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
+// Only the next contiguous chunk may continue a signed upload. A waiting transfer owns
+// one exclusive descriptor, so a later request never reopens a path for appending.
+interface WaitingUpload {
+  readonly path: string;
+  readonly handle: NodeFSP.FileHandle;
+  readonly offset: number;
+  readonly timer: Fiber.Fiber<void>;
+}
+const waitingUploads = new Map<string, WaitingUpload>();
+const writingUploads = new Set<string>();
+
+async function discardWaitingUpload(id: string, expired?: NodeFSP.FileHandle) {
+  const waiting = waitingUploads.get(id);
+  if (!waiting || (expired && waiting.handle !== expired)) return;
+  waitingUploads.delete(id);
+  if (!expired) waiting.timer.interruptUnsafe();
+  await waiting.handle.close().catch(() => undefined);
+  await NodeFSP.unlink(waiting.path).catch(() => undefined);
+}
 
 const PENDING_ATTACHMENT_SWEEP_INTERVAL_MS = 15 * 60_000;
 const lastPendingSweepByDirectory = new Map<string, number>();
@@ -115,12 +138,16 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
   return {
     attachmentId,
     relativeUrl: `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
+    ...(input.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+      ? { chunkBytes: UPLOAD_CHUNK_BYTES }
+      : {}),
     expiresAt,
   };
 });
 
 export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validateToken")(function* (
   token: string,
+  offset?: number,
 ) {
   const [encodedPayload, signature, unexpectedSegment] = token.split(".");
   if (!encodedPayload || !signature || unexpectedSegment) {
@@ -139,8 +166,11 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
   }
 
   const claims = decodeClaims(encodedPayload);
-  if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
-    return null;
+  if (!claims) return null;
+  // Like a single long POST, a transfer started before expiry may finish. An idle
+  // descriptor expires independently and an expired token cannot start over.
+  if (claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
+    if (!offset || waitingUploads.get(claims.attachmentId)?.offset !== offset) return null;
   }
   return claims;
 });
@@ -171,8 +201,8 @@ const largeUploadCumulativeClaimedBytes = new Map<string, number>();
  * The free space is sampled before the check, so each upload in progress keeps its whole claim.
  * The check and the claim are one synchronous step, so two requests cannot take the same room.
  */
-const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
-  const claimBytes = sizeBytes * 2;
+const reserveLargeUploadSpace = (directory: string, sizeBytes: number, alreadyStored = 0) => {
+  const claimBytes = sizeBytes * 2 - alreadyStored;
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
   const cumulativeClaimedBytes = () => largeUploadCumulativeClaimedBytes.get(directory) ?? 0;
   return Effect.acquireRelease(
@@ -204,12 +234,29 @@ export type StoreAttachmentUploadResult =
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
+  offset?: number,
 ) {
-  if (body instanceof Uint8Array && body.byteLength !== claims.sizeBytes) {
+  const chunked = offset !== undefined;
+  const start = offset ?? 0;
+  const expected = chunked
+    ? Math.min(UPLOAD_CHUNK_BYTES, claims.sizeBytes - start)
+    : claims.sizeBytes;
+  if (
+    chunked &&
+    (claims.type !== "file" ||
+      claims.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      start % UPLOAD_CHUNK_BYTES !== 0 ||
+      expected <= 0)
+  ) {
+    return { ok: false, status: 400, detail: "Invalid upload offset." };
+  }
+  if (body instanceof Uint8Array && body.byteLength !== expected) {
     return {
       ok: false,
       status: 400,
-      detail: `Body was ${body.byteLength} bytes, expected ${claims.sizeBytes}.`,
+      detail: `Body was ${body.byteLength} bytes, expected ${expected}.`,
     } satisfies StoreAttachmentUploadResult;
   }
 
@@ -225,16 +272,43 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
   });
   const random = yield* SecureRandom.SecureRandom;
   const partId = yield* random.uuidV4();
-  const partPath = resolveAttachmentRelativePath({
+  const freshPath = resolveAttachmentRelativePath({
     attachmentsDir: config.attachmentsDir,
     relativePath: `${relativePath}.${partId}.part`,
   });
-  if (!finalPath || !partPath) {
+  if (!finalPath || !freshPath) {
     return { ok: false, status: 500, detail: "Failed to resolve attachment path." };
   }
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const id = claims.attachmentId;
+  const waiting = chunked ? waitingUploads.get(id) : undefined;
+  if (chunked) {
+    if (writingUploads.has(id) || (waiting?.offset ?? 0) !== start) {
+      return { ok: false, status: 409, detail: "Unexpected upload offset." };
+    }
+    writingUploads.add(id);
+    if (waiting) {
+      waiting.timer.interruptUnsafe();
+      waitingUploads.delete(id);
+    }
+  }
+  const partPath = waiting?.path ?? freshPath;
+  const fileOperation = <A>(method: string, run: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) =>
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method,
+          pathOrDescriptor: partPath,
+          cause,
+        }),
+    });
+  let handle = waiting?.handle;
+  let keepPartial = false;
   let receivedBytes = 0;
   const bodyStream = body instanceof Uint8Array ? Stream.make(body) : body;
   return yield* Effect.gen(function* () {
@@ -243,7 +317,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     yield* fileSystem.makeDirectory(directory, { recursive: true });
     if (
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
-      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
+      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes, start))
     ) {
       return {
         ok: false,
@@ -251,21 +325,53 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
         detail: "Not enough disk space for this file.",
       } satisfies StoreAttachmentUploadResult;
     }
-    yield* Stream.run(
-      bodyStream.pipe(
-        Stream.takeWhile((chunk) => {
-          receivedBytes += chunk.byteLength;
-          return receivedBytes <= claims.sizeBytes;
-        }),
-      ),
-      fileSystem.sink(partPath),
+    const bounded = bodyStream.pipe(
+      Stream.takeWhile((chunk) => {
+        receivedBytes += chunk.byteLength;
+        return receivedBytes <= expected;
+      }),
     );
-    if (receivedBytes !== claims.sizeBytes) {
+    if (chunked) {
+      if (!handle) {
+        yield* Effect.uninterruptible(
+          fileOperation("open", async () => {
+            handle = await NodeFSP.open(partPath, "wx", 0o600);
+          }),
+        );
+      }
+      const writer = handle!;
+      yield* Stream.runForEach(bounded, (chunk) =>
+        fileOperation("write", () => writer.writeFile(chunk)),
+      );
+    } else {
+      yield* Stream.run(bounded, fileSystem.sink(partPath));
+    }
+    if (receivedBytes !== expected) {
       return {
         ok: false,
         status: 400,
-        detail: `Body was ${receivedBytes} bytes, expected ${claims.sizeBytes}.`,
+        detail: `Body was ${receivedBytes} bytes, expected ${expected}.`,
       } satisfies StoreAttachmentUploadResult;
+    }
+    if (handle) {
+      const next = start + receivedBytes;
+      if (next < claims.sizeBytes) {
+        // The idle deadline spans separate HTTP request scopes.
+        const pending = handle;
+        const timer = yield* Effect.sleep("5 minutes").pipe(
+          Effect.andThen(Effect.promise(() => discardWaitingUpload(id, pending))),
+          Effect.forkDetach,
+        );
+        waitingUploads.set(id, { path: partPath, handle: pending, offset: next, timer });
+        keepPartial = true;
+        return { ok: true } satisfies StoreAttachmentUploadResult;
+      }
+      const stat = yield* fileOperation("stat", () => handle!.stat());
+      if (stat.size !== claims.sizeBytes) {
+        return { ok: false, status: 400, detail: "Incomplete upload." };
+      }
+      yield* fileOperation("close", () => handle!.close());
+      handle = undefined;
     }
     // Publishing without replacement keeps an upload and its cached text immutable.
     const published = yield* fileSystem.link(partPath, finalPath).pipe(
@@ -295,7 +401,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       }),
     );
     if (!published) {
-      if (Number((yield* fileSystem.stat(finalPath)).size) !== receivedBytes) {
+      if (Number((yield* fileSystem.stat(finalPath)).size) !== claims.sizeBytes) {
         return { ok: false, status: 409, detail: "Attachment already uploaded." };
       }
       const hashes = yield* Effect.forEach([partPath, finalPath], (file) =>
@@ -329,7 +435,12 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       ),
     ),
     Effect.ensuring(
-      fileSystem.remove(partPath, { force: true }).pipe(Effect.orElseSucceed(() => undefined)),
+      Effect.gen(function* () {
+        if (chunked) writingUploads.delete(id);
+        if (keepPartial) return;
+        if (handle) yield* Effect.promise(() => handle!.close().catch(() => undefined));
+        yield* fileSystem.remove(partPath, { force: true }).pipe(Effect.ignore);
+      }),
     ),
   );
 });
@@ -342,6 +453,7 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
   }
 
   const config = yield* ServerConfig.ServerConfig;
+  yield* Effect.promise(() => discardWaitingUpload(attachmentId));
   const attachmentPath = resolveAttachmentPathById({
     attachmentsDir: config.attachmentsDir,
     attachmentId,

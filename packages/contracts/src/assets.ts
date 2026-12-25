@@ -132,7 +132,7 @@ const fileAttachmentCreateUploadUrlInput = (maxBytes: number) =>
     ),
   });
 
-/** The server refuses a file past the usual cap unless the upload arrives on a direct route. */
+/** Large files use a direct request or negotiated chunks on a remote route. */
 export const AttachmentCreateUploadUrlInput = Schema.Union([
   ImageAttachmentCreateUploadUrlInput,
   fileAttachmentCreateUploadUrlInput(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
@@ -145,6 +145,7 @@ export const AgentAttachmentCreateUploadUrlInput = Schema.Union([
 export type AttachmentCreateUploadUrlInput = typeof AttachmentCreateUploadUrlInput.Type;
 
 export const AttachmentCreateUploadUrlResult = Schema.Struct({
+  chunkBytes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   relativeUrl: TrimmedNonEmptyString.check(
     Schema.isMaxLength(4096),

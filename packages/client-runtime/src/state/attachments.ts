@@ -160,7 +160,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
   readonly upload: AttachmentCreateUploadUrlInput;
   readonly resolveUploadUrl: (relativeUrl: string) => string | null;
   /** Sends the bytes; interrupting it aborts the transfer. */
-  readonly transport: (url: string) => Effect.Effect<void, TE>;
+  readonly transport: (url: string, chunkBytes?: number) => Effect.Effect<void, TE>;
 }): Effect.Effect<AttachmentUploadCycleResult> {
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
@@ -190,7 +190,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
               error: notConnected(),
             });
           }
-          return input.transport(url).pipe(
+          return input.transport(url, minted.value.chunkBytes).pipe(
             Effect.as<AttachmentUploadCycleResult>({ status: "uploaded", attachmentId }),
             Effect.catch((error) =>
               Effect.succeed<AttachmentUploadCycleResult>({
@@ -227,13 +227,17 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
 }
 
 /**
- * A server offers more than the usual cap to a client on a direct route. A client takes the
- * offer only when it can stream the file and its own route is direct.
+ * Older hosts only support a large request on a direct route. Orbit hosts also
+ * advertise the maximum file they can receive in bounded requests.
  */
 export function directFileAttachmentUploadBytes(
   advertisedMaxUploadBytes: number,
   directRoute: boolean,
+  maxChunkedUploadBytes?: number,
 ): number {
+  if (!directRoute && maxChunkedUploadBytes !== undefined) {
+    return Math.min(maxChunkedUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+  }
   return directRoute
     ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);

@@ -66,6 +66,7 @@ import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/Med
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   storeAttachmentUpload,
+  UPLOAD_CHUNK_BYTES,
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
@@ -956,16 +957,24 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     if (!token) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
-    const claims = yield* validateAttachmentUploadToken(token);
+    const rawOffset = url.value.searchParams.get("offset");
+    if (rawOffset !== null && !/^(0|[1-9][0-9]{0,9})$/.test(rawOffset)) {
+      return HttpServerResponse.text("Invalid upload offset.", { status: 400 });
+    }
+    const offset = rawOffset === null ? undefined : Number(rawOffset);
+    const claims = yield* validateAttachmentUploadToken(token, offset);
     if (!claims) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
     const contentLengthHeader = request.headers["content-length"];
+    const expected =
+      offset === undefined
+        ? claims.sizeBytes
+        : Math.min(UPLOAD_CHUNK_BYTES, claims.sizeBytes - offset);
     if (
       contentLengthHeader !== undefined &&
-      (!Number.isInteger(Number(contentLengthHeader)) ||
-        Number(contentLengthHeader) !== claims.sizeBytes)
+      (!Number.isInteger(Number(contentLengthHeader)) || Number(contentLengthHeader) !== expected)
     ) {
       return HttpServerResponse.text("Content-Length must match the upload size.", {
         status: 400,
@@ -974,8 +983,8 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
 
     const large = claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     // A relay or tunnel has its own body limit, and the bytes travel on this request.
-    if (large && !isDirectRouteRequest(request)) {
-      return HttpServerResponse.text("This connection accepts files up to 50 MB.", {
+    if (large && offset === undefined && !isDirectRouteRequest(request)) {
+      return HttpServerResponse.text("Use chunked uploads for large files on this connection.", {
         status: 413,
       });
     }
@@ -992,6 +1001,7 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
           return Stream.toPull(request.stream);
         }).pipe(Effect.provideService(Scope.Scope, scope)),
       ),
+      offset,
     );
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })

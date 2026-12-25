@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ChatAttachment,
 } from "@t3tools/contracts/chatAttachment";
+import { isDirectUploadConnection } from "@t3tools/client-runtime/connection";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -142,9 +143,9 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
   });
 }
 
-function uploadBytes(input: {
+function uploadRequest(input: {
   readonly url: string;
-  readonly file: File;
+  readonly file: Blob;
   readonly mimeType: string;
   readonly signal: AbortSignal;
   readonly onProgress: (progress: number) => void;
@@ -180,9 +181,31 @@ function uploadBytes(input: {
       reject(translatableError(msg("Upload timed out")));
     });
     xhr.addEventListener("abort", () => reject(translatableError(msg("Upload cancelled"))));
-    input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    const abort = () => xhr.abort();
+    input.signal.throwIfAborted();
+    input.signal.addEventListener("abort", abort, { once: true });
+    xhr.addEventListener("loadend", () => input.signal.removeEventListener("abort", abort));
     xhr.send(input.file);
   });
+}
+
+async function uploadBytes(
+  input: Parameters<typeof uploadRequest>[0],
+  chunkBytes?: number,
+): Promise<void> {
+  if (!chunkBytes || input.file.size <= chunkBytes) return uploadRequest(input);
+  for (let offset = 0; offset < input.file.size; offset += chunkBytes) {
+    input.signal.throwIfAborted();
+    const url = new URL(input.url);
+    url.searchParams.set("offset", String(offset));
+    const file = input.file.slice(offset, offset + chunkBytes);
+    await uploadRequest({
+      ...input,
+      url: url.href,
+      file,
+      onProgress: (fraction) => input.onProgress((offset + fraction * file.size) / input.file.size),
+    });
+  }
 }
 
 const canOperate = (environmentId: EnvironmentId) =>
@@ -293,29 +316,34 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       const connection = readPreparedConnection(job.environmentId);
       return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
     },
-    transport: (url) =>
+    transport: (url, chunkBytes) =>
       Effect.tryPromise({
         try: (signal) =>
-          uploadBytes({
-            url,
-            file,
-            mimeType,
-            signal,
-            onTransportFailure: () => {
-              transportFailed = true;
+          uploadBytes(
+            {
+              url,
+              file,
+              mimeType,
+              signal,
+              onTransportFailure: () => {
+                transportFailed = true;
+              },
+              onProgress: (progress) => {
+                const step = Math.floor(progress * 20);
+                if (step === lastStep || signal.aborted) return;
+                lastStep = step;
+                setUploadState(job.image.id, {
+                  status: "uploading",
+                  environmentId: job.environmentId,
+                  progress,
+                  ...(job.previous ? { previous: job.previous } : {}),
+                });
+              },
             },
-            onProgress: (progress) => {
-              const step = Math.floor(progress * 20);
-              if (step === lastStep || signal.aborted) return;
-              lastStep = step;
-              setUploadState(job.image.id, {
-                status: "uploading",
-                environmentId: job.environmentId,
-                progress,
-                ...(job.previous ? { previous: job.previous } : {}),
-              });
-            },
-          }),
+            chunkBytes && !isDirectUploadConnection(readPreparedConnection(job.environmentId))
+              ? chunkBytes
+              : undefined,
+          ),
         catch: attachmentUploadError,
       }),
   });

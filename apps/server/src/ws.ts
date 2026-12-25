@@ -2436,12 +2436,15 @@ export const layerServerConfigWsRpc = (options: {
 
         return {
           environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
+            environment.capabilities.fileAttachments !== undefined
               ? {
                   ...environment,
                   capabilities: {
                     ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
+                    fileAttachments: {
+                      ...(directFileAttachments ?? environment.capabilities.fileAttachments),
+                      maxChunkedUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+                    },
                   },
                 }
               : environment,
