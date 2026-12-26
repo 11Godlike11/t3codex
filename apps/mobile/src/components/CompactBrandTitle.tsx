@@ -76,6 +76,7 @@ export function CompactBrandTitle(
       )}
       {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}
       <Text
+        numberOfLines={orbit ? 1 : undefined}
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
         className={

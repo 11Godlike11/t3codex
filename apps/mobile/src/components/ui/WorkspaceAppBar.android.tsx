@@ -20,6 +20,7 @@ import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { useControlTheme } from "./useControlTheme";
+import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
@@ -140,6 +141,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  const { scale } = useAndroidControlSizing();
   const orbit = props.title === ORBIT_NAME && search !== undefined;
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
@@ -191,7 +193,14 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
         </View>
       ) : orbit ? (
         <View className="flex-row items-center gap-2 pl-4 pr-1" style={{ height }}>
-          <View className="max-w-[42%] justify-center">{props.titleContent}</View>
+          {/* The title and connection status grow into their parent. A max-width alone
+              lets Yoga collapse that slot and place search over the wordmark. */}
+          <View
+            className="flex-row items-center overflow-hidden"
+            style={{ width: 112 * scale, maxWidth: "42%", height }}
+          >
+            {props.titleContent}
+          </View>
           <Pressable
             accessibilityLabel={search.accessibilityLabel}
             accessibilityRole="button"
