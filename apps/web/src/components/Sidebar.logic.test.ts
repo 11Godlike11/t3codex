@@ -371,6 +371,21 @@ describe("desktop sidebar timeline", () => {
     expect(result.recent).toHaveLength(2);
   });
 
+  it("promotes an unseen permission denial once and restores the pin when visited", () => {
+    const denied = {
+      ...newer,
+      pinnedAt: runtime.updatedAt,
+      source: { ...newer.source, latestRunPermissionDenied: true },
+      lastVisitedAt: runtime.updatedAt,
+    };
+    const result = timeline([running], [pinned, denied]);
+    expect(result.attention).toEqual([denied]);
+    expect(result.ordered).toEqual([denied, running, pinned]);
+
+    const seen = { ...denied, lastVisitedAt: "2026-03-10T10:00:00.000Z" };
+    expect(timeline([running], [pinned, seen]).ordered).toEqual([running, pinned, seen]);
+  });
+
   it("restores the original pin order when a promoted pin completes", () => {
     const livePin = { ...running, pinnedAt: runtime.updatedAt };
     expect(timeline([newer], [pinned, livePin]).ordered).toEqual([livePin, pinned, newer]);
