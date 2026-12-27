@@ -43,3 +43,12 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it("keeps the signed Orbit Nightly install separate from disposable Android previews", async () => {
+  vi.stubEnv("ORBIT_ANDROID", "1");
+  vi.stubEnv("ORBIT_VERSION_CODE", "42");
+  const config = await loadConfig("production");
+  expect(config.android?.package).toBe("com.godlike11.orbit.nightly");
+  expect(config.android?.versionCode).toBe(42);
+  expect(config.updates?.enabled).toBe(false);
+});

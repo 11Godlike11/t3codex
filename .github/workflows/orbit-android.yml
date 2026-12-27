@@ -36,7 +36,7 @@ jobs:
       - name: Check Android navigation and app identity
         working-directory: apps/mobile
         run: |
-          vp test run app.config.test.ts src/features/threads/threadList.test.ts src/features/threads/useThreadList.test.tsx src/features/home/homeThreadList.test.ts
+          vp test run app.config.test.ts src/features/app-store/orbitUpdate.test.ts src/features/threads/threadList.test.ts src/features/threads/useThreadList.test.tsx src/features/home/homeThreadList.test.ts
           node node_modules/gt/bin/main.js generate --check
       - name: Build the standalone ARM64 app
         env:
@@ -58,34 +58,64 @@ jobs:
           cd apps/mobile
           ./node_modules/.bin/expo prebuild --platform android --no-install
           cd android
-          grep -F "applicationId 'com.godlike11.orbit'" app/build.gradle
+          grep -F "applicationId 'com.godlike11.orbit.nightly'" app/build.gradle
           # Never distribute Expo's shared debug key. Sign the release in a separate step.
           sed -i '/^        release {/,/^        }/s/signingConfig signingConfigs.debug/signingConfig null/' app/build.gradle
           grep -F 'signingConfig null' app/build.gradle
           ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=3 --no-daemon --stacktrace
-      - name: Sign and inspect the preview APK
+          mkdir -p "$GITHUB_WORKSPACE/candidate"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$GITHUB_WORKSPACE/candidate/"
+          cp ../scripts/orbit-android-cert.pem "$GITHUB_WORKSPACE/candidate/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-android
+          path: candidate/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  # Isolate the signing key from Gradle, node_modules, and checked-out code.
+  sign:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-android
+      - name: Sign with the pinned Orbit Android identity
+        env:
+          SIGNING_KEY: ${{ secrets.ORBIT_ANDROID_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          umask 077
+          test -n "$SIGNING_KEY"
+          key="$RUNNER_TEMP/orbit.pk8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$key"
+          unset SIGNING_KEY
+          cert=orbit-android-cert.pem
+          fingerprint=37173e37e9cabe48a35834218ece22cd21c91b67238c9bbdad6677a031fbbd59
+          test "$(openssl x509 -in "$cert" -outform DER | sha256sum | cut -d' ' -f1)" = "$fingerprint"
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          bin=$(dirname "$tools")
-          unsigned=apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
-          test -s "$unsigned"
           out="Orbit-Android-$GITHUB_RUN_NUMBER-arm64-v8a.apk"
-          # A single-build test certificate until a dedicated Android signing identity is provisioned.
-          export PREVIEW_PASS=$(openssl rand -hex 24)
-          keytool -genkeypair -keystore "$RUNNER_TEMP/preview.p12" -storetype PKCS12 -alias preview \
-            -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Orbit Android Preview" -storepass:env PREVIEW_PASS
-          "$tools" sign --ks "$RUNNER_TEMP/preview.p12" --ks-pass env:PREVIEW_PASS --out "$out" "$unsigned"
-          "$tools" verify --verbose --print-certs "$out"
+          "$tools" sign --key "$key" --cert "$cert" --out "$out" app-release-unsigned.apk
+          "$tools" verify --verbose --print-certs "$out" | tee "$RUNNER_TEMP/verify.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $fingerprint" "$RUNNER_TEMP/verify.txt"
+      - name: Inspect the signed APK
+        run: |
+          set -euo pipefail
+          out="Orbit-Android-$GITHUB_RUN_NUMBER-arm64-v8a.apk"
+          bin=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
           "$bin/aapt" dump badging "$out" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='com.godlike11.orbit' versionCode='$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.godlike11.orbit.nightly' versionCode='$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/badging.txt"
           grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging.txt"
-          grep -F "application-label:'Orbit'" "$RUNNER_TEMP/badging.txt"
+          grep -F "application-label:'Orbit Nightly'" "$RUNNER_TEMP/badging.txt"
           ! grep -q 'application-debuggable' "$RUNNER_TEMP/badging.txt" || exit 1
           unzip -p "$out" assets/index.android.bundle > "$RUNNER_TEMP/bundle"
           test -s "$RUNNER_TEMP/bundle"
           unzip -p "$out" assets/app.config | jq -e '
-            .name == "Orbit" and .android.package == "com.godlike11.orbit"
+            .name == "Orbit Nightly" and .android.package == "com.godlike11.orbit.nightly"
             and .updates.enabled == false and .extra.relay.url == "https://relay.t3.codes"
             and (.extra.clerk.publishableKey | startswith("pk_live_"))
           '
@@ -100,3 +130,39 @@ jobs:
           compression-level: 0
           retention-days: 30
           if-no-files-found: error
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Orbit-Android-arm64-v8a
+      - name: Publish a versioned APK without changing the desktop channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          tag="orbit-android-$GITHUB_RUN_NUMBER"
+          apk="Orbit-Android-$GITHUB_RUN_NUMBER-arm64-v8a.apk"
+          test -s "$apk"
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/codex/nightly" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            git_diff=$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...$head" --jq 'if .status == "ahead" and (.files|length)<300 then [.files[].filename | select(startswith("apps/mobile/") or . == ".github/workflows/orbit-android.yml")] | length else -1 end')
+            [[ "$git_diff" == 0 ]] || { echo "Superseded by $head"; exit 0; }
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+            gh release download "$tag" -D existing -p "$apk" -p SHA256SUMS
+            (cd existing && sha256sum --check SHA256SUMS)
+            cmp SHA256SUMS existing/SHA256SUMS
+            exit 0
+          fi
+          gh release create "$tag" "$apk" SHA256SUMS --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Orbit Nightly · Android ARM64 #$GITHUB_RUN_NUMBER" \
+            --notes "Unofficial Android build from $GITHUB_SHA. Install alongside the old preview. Future signed builds update Orbit Nightly in place. Certificate SHA-256 37173e37e9cabe48a35834218ece22cd21c91b67238c9bbdad6677a031fbbd59."

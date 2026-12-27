@@ -12,6 +12,10 @@ import { subscribeAppActive } from "../../lib/appState";
 import { whenLaunchSettled } from "../../lib/launchSettled";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { fetchOrbitUpdate, orbitApkUrl } from "./orbitUpdate";
+
+export const isOrbitAndroid =
+  Platform.OS === "android" && Application.applicationId === "com.godlike11.orbit.nightly";
 
 export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
 
@@ -22,6 +26,7 @@ export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
 );
 
 async function readStoreUpdate(): Promise<string | null> {
+  if (isOrbitAndroid) return fetchOrbitUpdate(Application.nativeBuildVersion);
   if (Platform.OS === "android") {
     const playStore = requireNativeModule<{ readVersionCode: () => Promise<number | null> }>(
       "T3StoreUpdate",
@@ -39,9 +44,23 @@ async function readStoreUpdate(): Promise<string | null> {
   });
 }
 
+let pending: Promise<string | null> | undefined;
+
+export function checkStoreUpdate(): Promise<string | null> {
+  pending ??= readStoreUpdate()
+    .then((update) => {
+      appAtomRegistry.set(storeUpdateAtom, update);
+      return update;
+    })
+    .finally(() => {
+      pending = undefined;
+    });
+  return pending;
+}
+
 export function installStoreUpdateChecks(): () => void {
   const check = createHourlyCheck(async () => {
-    appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
+    await checkStoreUpdate();
   });
   const checkAfterLaunch = () => void whenLaunchSettled().then(check);
   checkAfterLaunch();
@@ -49,5 +68,10 @@ export function installStoreUpdateChecks(): () => void {
 }
 
 export function openStorePage(): void {
+  if (isOrbitAndroid) {
+    const version = appAtomRegistry.get(storeUpdateAtom);
+    if (version !== null) void tryOpenExternalUrl(orbitApkUrl(version));
+    return;
+  }
   void tryOpenExternalUrl(storePageUrl(storePlatform));
 }

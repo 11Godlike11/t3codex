@@ -238,7 +238,7 @@ const microphonePermission =
   "Allow T3 Code to use your microphone for voice input and video recording.";
 
 const config: ExpoConfig = {
-  name: orbitAndroid ? "Orbit" : variant.appName,
+  name: orbitAndroid ? "Orbit Nightly" : variant.appName,
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
@@ -304,7 +304,7 @@ const config: ExpoConfig = {
   },
   android: {
     icon: orbitAndroid ? "./assets/orbit.png" : variant.assets.appIcon,
-    package: orbitAndroid ? "com.godlike11.orbit" : variant.androidPackage,
+    package: orbitAndroid ? "com.godlike11.orbit.nightly" : variant.androidPackage,
     ...(orbitAndroid ? { versionCode: Number(process.env.ORBIT_VERSION_CODE ?? "1") } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }

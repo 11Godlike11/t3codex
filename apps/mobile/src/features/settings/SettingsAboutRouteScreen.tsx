@@ -14,7 +14,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useDeadlinePassed } from "../../lib/clock";
-import { openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
+import {
+  checkStoreUpdate,
+  isOrbitAndroid,
+  openStorePage,
+  storePlatform,
+  storeUpdateAtom,
+} from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -74,6 +80,22 @@ function AppSettingsSection() {
     // disabled updates next render; the ref blocks same-frame double taps.
     if (updateInFlight.current) return;
     updateInFlight.current = true;
+    if (isOrbitAndroid) {
+      setCheckState({ state: "checking", settledUntil: null });
+      try {
+        const update = await checkStoreUpdate();
+        setCheckState({
+          state: update ? "idle" : "current",
+          settledUntil: update ? null : Date.now() + 3000,
+        });
+      } catch {
+        setCheckState({ state: "idle", settledUntil: null });
+        Dialog.alert(gt`Update failed`, gt`Try again`);
+      } finally {
+        updateInFlight.current = false;
+      }
+      return;
+    }
     // Failures arrive through onFailure; the settled result only matters for unlocking.
     await settlePromise(() =>
       runAppUpdateCheck({
@@ -138,14 +160,24 @@ function AppSettingsSection() {
         <SettingsRow
           icon="arrow.down.circle"
           label={gt`Update available`}
+          {...(isOrbitAndroid ? { value: `#${storeUpdate}` } : {})}
           onPress={openStorePage}
         />
       )}
-      <SettingsRow
-        icon="star"
-        label={gt`Rate T3 Code`}
-        onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
-      />
+      {isOrbitAndroid ? (
+        <SettingsRow
+          icon="arrow.clockwise"
+          label={gt`Check for updates`}
+          disabled={busy}
+          onPress={() => void checkForUpdate()}
+        />
+      ) : (
+        <SettingsRow
+          icon="star"
+          label={gt`Rate T3 Code`}
+          onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
+        />
+      )}
       <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
       <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
       <SettingsRow
