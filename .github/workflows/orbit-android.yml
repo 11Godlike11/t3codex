@@ -101,7 +101,10 @@ jobs:
           out="Orbit-Android-$GITHUB_RUN_NUMBER-arm64-v8a.apk"
           "$tools" sign --key "$key" --cert "$cert" --out "$out" app-release-unsigned.apk
           "$tools" verify --verbose --print-certs "$out" | tee "$RUNNER_TEMP/verify.txt"
-          grep -Fx "Signer #1 certificate SHA-256 digest: $fingerprint" "$RUNNER_TEMP/verify.txt"
+          # apksigner labels the same certificate "Signer #1" or "V3.0 Signer:".
+          grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/verify.txt"
+          actual=$(sed -n 's/^.* certificate SHA-256 digest: //p' "$RUNNER_TEMP/verify.txt" | sort -u)
+          test "$actual" = "$fingerprint"
       - name: Inspect the signed APK
         run: |
           set -euo pipefail
