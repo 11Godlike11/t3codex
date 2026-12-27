@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { applyConfiguredCodexReasoningEffort, mapCodexModelCapabilities } from "./CodexProvider.ts";
+import {
+  applyConfiguredCodexReasoningEffort,
+  mapCodexModelCapabilities,
+  withAstraPersistentEffort,
+} from "./CodexProvider.ts";
 
 export class ChatGptCatalogError extends Schema.TaggedError<ChatGptCatalogError>()(
   "ChatGptCatalogError",
@@ -74,5 +78,5 @@ export const chatGptModels = Effect.fn("chatGptModels")(function* (
         isCustom: false,
       };
     });
-  return applyConfiguredCodexReasoningEffort(models, configuredEffort);
+  return withAstraPersistentEffort(applyConfiguredCodexReasoningEffort(models, configuredEffort));
 }, Effect.timeout("15 seconds"));

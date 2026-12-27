@@ -461,6 +461,37 @@ export function applyConfiguredCodexReasoningEffort(
   );
 }
 
+// Codex 0.180 bundles Persistent for Astra, but a live catalog can stop at Ultra.
+// Offer it only as an explicit choice, after applying the catalog and config defaults.
+export function withAstraPersistentEffort(
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  return mapCodexOptionDescriptors(models, (descriptors, model) => {
+    if (model.isCustom || model.slug !== "gpt-6.3-astra") return descriptors;
+    return descriptors.map((descriptor) => {
+      if (
+        descriptor.id !== "reasoningEffort" ||
+        descriptor.type !== "select" ||
+        !descriptor.options.some((option) => option.id === "ultra") ||
+        descriptor.options.some((option) => option.id === "persistent")
+      ) {
+        return descriptor;
+      }
+      return {
+        ...descriptor,
+        options: [
+          ...descriptor.options,
+          {
+            id: "persistent",
+            label: reasoningEffortLabel("persistent"),
+            description: "For long-running tasks. Requires Persistent support from Codex.",
+          },
+        ],
+      };
+    });
+  });
+}
+
 function applyConfiguredCodexServiceTier(
   models: ReadonlyArray<ServerProviderModel>,
   serviceTier: string | undefined,
@@ -1432,6 +1463,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       (models) => applyConfiguredCodexReasoningEffort(models, snapshot.reasoningEffort),
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
+      (models) =>
+        snapshot.nativeUsage && snapshot.account.account?.type === "chatgpt"
+          ? withAstraPersistentEffort(models)
+          : models,
     ),
     skills: snapshot.skills,
     slashCommands: CODEX_SLASH_COMMANDS,

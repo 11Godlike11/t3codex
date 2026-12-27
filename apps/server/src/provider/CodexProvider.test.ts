@@ -462,3 +462,72 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });
+
+it.effect(
+  "restores Persistent once for native ChatGPT Astra without changing defaults or other models",
+  () =>
+    Effect.gen(function* () {
+      const astra = "gpt-6.3-astra";
+      const model = (slug: string, efforts: string[], isCustom = false) => ({
+        slug,
+        name: slug,
+        isCustom,
+        capabilities: mapCodexModelCapabilities({
+          id: slug,
+          model: slug,
+          displayName: slug,
+          description: "",
+          hidden: false,
+          isDefault: false,
+          defaultReasoningEffort: "medium",
+          supportedReasoningEfforts: efforts.map((reasoningEffort) => ({
+            reasoningEffort,
+            description: "",
+          })),
+        }),
+      });
+      const ultra = ["medium", "ultra"];
+      const full = [...ultra, "persistent"];
+      for (const nativeUsage of [true, false]) {
+        const provider = yield* checkCodexProviderStatus(
+          defaultCodexSettings,
+          () =>
+            Effect.succeed({
+              account: {
+                account: {
+                  type: "chatgpt" as const,
+                  email: "a@example.com",
+                  planType: "pro" as const,
+                },
+                requiresOpenaiAuth: true,
+              },
+              version: "0.180.0",
+              nativeUsage,
+              skills: [],
+              reasoningEffort: "medium",
+              models: [
+                model(astra, ultra),
+                model(astra, full),
+                model(astra, ["medium"]),
+                model("gpt-6.2-astra", ultra),
+                model(astra, ultra, true),
+              ],
+            }),
+          {},
+        ).pipe(Effect.provide(NodeServices.layer));
+        const efforts = provider.models.map((entry) => {
+          const descriptor = entry.capabilities?.optionDescriptors?.find(
+            (d) => d.id === "reasoningEffort",
+          );
+          if (descriptor?.type !== "select") return [];
+          assert.equal(descriptor.currentValue, "medium");
+          assert.deepEqual(
+            descriptor.options.filter((o) => o.isDefault).map((o) => o.id),
+            ["medium"],
+          );
+          return descriptor.options.map((option) => option.id);
+        });
+        assert.deepEqual(efforts, [nativeUsage ? full : ultra, full, ["medium"], ultra, ultra]);
+      }
+    }),
+);
