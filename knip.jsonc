@@ -37,6 +37,8 @@
         "fixtures/*/*.js",
         "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
+        // Invoked directly by .github/scripts/orbit-windows.sh.
+        "verify-orbit-connect.mjs",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
         "mobile-behavior/fake-fx.ts",

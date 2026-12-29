@@ -12,6 +12,7 @@ import { useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
@@ -49,7 +50,7 @@ export function RecentProjects({
         <button
           type="button"
           data-sidebar-row="orbit:projects"
-          className="group flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="group flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
         >
@@ -80,25 +81,32 @@ export function RecentProjects({
             const label = gt`New thread in ${{ project: group.displayName }}`;
             return (
               <li key={group.projectKey} className="group/project relative list-none">
-                <button
-                  type="button"
-                  title={[group.workspaceRoot, ...group.remoteEnvironmentLabels].join(" · ")}
-                  data-sidebar-row={`orbit:project:${group.projectKey}`}
-                  data-sidebar-parent="orbit:projects"
-                  aria-pressed={active}
-                  onClick={() => select(active && selected.length === 1 ? [] : [group.projectKey])}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    onMenu(
-                      group,
-                      { x: event.clientX, y: event.clientY },
-                      contextMenuSourceOf(event),
-                    );
-                  }}
-                  className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2 pe-8 text-start text-sm text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                    active && "bg-sidebar-foreground/[0.075] font-medium",
-                  )}
+                <SharedTooltipTrigger
+                  label={[group.workspaceRoot, ...group.remoteEnvironmentLabels].join(" · ")}
+                  render={
+                    <button
+                      type="button"
+
+                      data-sidebar-row={`orbit:project:${group.projectKey}`}
+                      data-sidebar-parent="orbit:projects"
+                      aria-pressed={active}
+                      onClick={() =>
+                        select(active && selected.length === 1 ? [] : [group.projectKey])
+                      }
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        onMenu(
+                          group,
+                          { x: event.clientX, y: event.clientY },
+                          contextMenuSourceOf(event),
+                        );
+                      }}
+                      className={cn(
+                        "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2 pe-8 text-start text-sm text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        active && "bg-sidebar-foreground/[0.075] font-medium",
+                      )}
+                    />
+                  }
                 >
                   <Icon
                     aria-hidden
@@ -106,7 +114,7 @@ export function RecentProjects({
                     className="size-4 shrink-0 text-sidebar-muted-foreground"
                   />
                   <span className="truncate">{group.displayName}</span>
-                </button>
+                </SharedTooltipTrigger>
                 <span className="absolute inset-y-0 end-1 flex items-center opacity-0 group-focus-within/project:opacity-100 group-hover/project:opacity-100 pointer-coarse:opacity-100">
                   <Button
                     size="icon-xs"
@@ -142,18 +150,23 @@ export function RecentProjects({
           <T>Recent threads</T>
         </span>
         {selected.length ? (
-          <button
-            type="button"
-            aria-label={gt`Show all projects`}
-            title={gt`Show all projects`}
-            onClick={() => select([])}
-            className="ms-auto flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md bg-sidebar-foreground/[0.055] px-1.5 hover:bg-sidebar-row-hover"
+          <SharedTooltipTrigger
+            label={gt`Show all projects`}
+            render={
+              <button
+                type="button"
+                aria-label={gt`Show all projects`}
+
+                onClick={() => select([])}
+                className="ms-auto flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md bg-sidebar-foreground/[0.055] px-1.5 hover:bg-sidebar-row-hover"
+              />
+            }
           >
             <span className="truncate">
               {selected.map((group) => group.displayName).join(", ")}
             </span>
             <XIcon aria-hidden className="size-3 shrink-0" />
-          </button>
+          </SharedTooltipTrigger>
         ) : null}
       </div>
     </li>

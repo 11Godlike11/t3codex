@@ -1,10 +1,10 @@
 // Check executable JS in the packaged app, excluding source maps and dependencies.
 import { extractFile, listPackage } from "@electron/asar";
-import { join } from "node:path";
+import * as NodePath from "node:path";
 
 const resources = process.argv[2];
-const app = join(resources, "app.asar");
-const server = join(resources, "server.asar");
+const app = NodePath.join(resources, "app.asar");
+const server = NodePath.join(resources, "server.asar");
 const entries = listPackage(server).map((name) => name.replace(/^[/\\]/, ""));
 const common = ["T3CODE_CLERK_PUBLISHABLE_KEY", "T3CODE_RELAY_URL"];
 const desktop = [...common, "T3CODE_CLERK_JWT_TEMPLATE"];
