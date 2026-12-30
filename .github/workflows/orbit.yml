@@ -2,11 +2,13 @@ name: Orbit Nightly
 on:
   push:
     branches: [codex/nightly]
-    paths-ignore:
-      - "apps/mobile/**"
-      - ".github/workflows/orbit-android.yml"
-      - ".github/workflows/orbit.yml"
+  # Sync and release are separate. An unattended dispatch from main has no inputs.
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Build and publish this revision after the platform checks pass
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +19,14 @@ concurrency:
 
 jobs:
   monitor:
-    if: github.repository == '11Godlike11/t3codex' && github.ref == 'refs/heads/codex/nightly'
+    # Check the pushed tip only. A batch can include unrelated commits for the other app.
+    if: >-
+      github.repository == '11Godlike11/t3codex' &&
+      github.ref == 'refs/heads/codex/nightly' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish == true) ||
+       (github.event_name == 'push' &&
+        (startsWith(github.event.head_commit.message, 'release(orbit-windows): ') ||
+         startsWith(github.event.head_commit.message, 'release(orbit-both): '))))
     runs-on: windows-2025
     timeout-minutes: 15
     steps:

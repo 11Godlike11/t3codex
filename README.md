@@ -8,7 +8,13 @@ Unofficial Windows x64 fork of T3 Code maintained by 11Godlike11. Independent of
 
 It reads the original %USERPROFILE%\.t3\userdata and %APPDATA%\t3code-v2 directories directly, including a configured T3CODE_HOME or redirected APPDATA. No data is copied from the earlier standalone Orbit build. Its separate profile stays untouched. Keep the update channel on Nightly to receive this fork's releases.
 
-The desktop sidebar shows pinned threads, a collapsible project list and recent activity. Select a project to narrow the list, select it again to reset, or open a new thread from the project row. The optional folder layout in Labs remains available. Updates come from this fork's Nightly releases. A push to `codex/nightly` builds and verifies Windows x64 before publishing. Only a build of the current branch tip may publish. The upstream tag in `ORBIT_UPSTREAM` also identifies the bundled WSL CLI.
+The desktop sidebar shows pinned threads, a collapsible project list and recent activity. Select a project to narrow the list, select it again to reset, or open a new thread from the project row. The optional folder layout in Labs remains available. Updates come from this fork's Nightly releases. Only a Windows build of the current branch tip may publish. The upstream tag in `ORBIT_UPSTREAM` also identifies the bundled WSL CLI.
+
+### Orbit releases
+
+We assess Windows and Android separately. We batch minor improvements and skip cosmetic or internal changes on their own. Important features, meaningful performance improvements and critical fixes can ship immediately. Compare each platform with its last published build, including changes synced since then.
+
+Ordinary pushes to `codex/nightly` and unattended syncs skip packaging. To release, start the tip commit subject with `release(orbit-windows): `, `release(orbit-android): ` or `release(orbit-both): ` followed by a short summary. A manual dispatch of the platform workflow on that branch also requires `publish=true`. Both routes run the same platform checks before publication.
 
 ---
 
