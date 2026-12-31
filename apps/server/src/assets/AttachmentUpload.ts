@@ -33,6 +33,7 @@ import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attach
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
@@ -183,7 +184,7 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
     defaultValue: () => (directory) =>
       Effect.promise(() =>
         NodeFSP.statfs(directory).then(
-          (disk) => disk.bavail * disk.bsize,
+          (disk) => disk.bavail * fileSystemBlockSize(disk),
           // A file system that does not report free space must not block uploads.
           () => Number.POSITIVE_INFINITY,
         ),
@@ -226,6 +227,12 @@ const reserveLargeUploadSpace = (directory: string, sizeBytes: number, alreadySt
       }),
   );
 };
+
+const insufficientStorage = {
+  ok: false,
+  status: 507,
+  detail: "Not enough disk space for this file.",
+} as const;
 
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
@@ -319,11 +326,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
       !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes, start))
     ) {
-      return {
-        ok: false,
-        status: 507,
-        detail: "Not enough disk space for this file.",
-      } satisfies StoreAttachmentUploadResult;
+      return insufficientStorage;
     }
     const bounded = bodyStream.pipe(
       Stream.takeWhile((chunk) => {
@@ -422,6 +425,15 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
     Effect.scoped,
+    Effect.catchIf(
+      (error) =>
+        PlatformError.isPlatformError(error) &&
+        error.reason.module === "FileSystem" &&
+        error.reason.cause instanceof Error &&
+        "code" in error.reason.cause &&
+        error.reason.cause.code === "ENOSPC",
+      () => Effect.succeed(insufficientStorage),
+    ),
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
         attachmentId: claims.attachmentId,
