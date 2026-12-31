@@ -226,6 +226,22 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
+/** The largest file a server takes: null when it takes none, the contract's cap until its config is known. */
+export function serverFileAttachmentLimit(
+  config:
+    | {
+        readonly environment: {
+          readonly capabilities: { readonly fileAttachments?: { readonly maxUploadBytes: number } };
+        };
+      }
+    | null
+    | undefined,
+): number | null {
+  if (!config) return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+  const advertised = config.environment.capabilities.fileAttachments?.maxUploadBytes;
+  return advertised === undefined ? null : clampFileAttachmentUploadBytes(advertised);
+}
+
 /**
  * Older hosts only support a large request on a direct route. Orbit hosts also
  * advertise the maximum file they can receive in bounded requests.
