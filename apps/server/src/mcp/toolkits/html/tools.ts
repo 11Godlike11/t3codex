@@ -26,7 +26,7 @@ const HtmlPath = Schema.String.annotate({
 });
 
 const PAGE_RULES = [
-  "Self-contained: inline <style> and <script>. Local HTML and images can use absolute paths within this workspace. Paths outside it require full access. Remote URLs load as-is.",
+  "Inline <style> and <script>. Use absolute HTML and image paths. Outside the workspace, full access is required. Remote URLs load as-is.",
   "Relative paths do not load; embed fonts and other local files as data: URIs.",
   "Let content set height: vh, vb, vmax and their s/d/l variants are rejected; height:100% on html/body loops.",
 ].join(" ");

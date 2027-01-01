@@ -1,6 +1,11 @@
 const repo = "11Godlike11/t3codex";
 const codePattern = /^[1-9][0-9]{0,9}$/;
 
+export function orbitCommitUrl(commit: string): string {
+  if (!/^[0-9a-f]{9}$/i.test(commit)) throw new Error("Invalid Orbit build commit.");
+  return `https://github.com/${repo}/commit/${commit}`;
+}
+
 export function orbitApkUrl(code: string): string {
   if (!codePattern.test(code)) throw new Error("Invalid Android version code.");
   return `https://github.com/${repo}/releases/download/orbit-android-${code}/Orbit-Android-${code}-arm64-v8a.apk`;

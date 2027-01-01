@@ -1,6 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { fetchOrbitUpdate, newerOrbitBuild, orbitApkUrl } from "./orbitUpdate";
+import { fetchOrbitUpdate, newerOrbitBuild, orbitApkUrl, orbitCommitUrl } from "./orbitUpdate";
+
+it("links the bundled Android revision to the Orbit repository", () => {
+  expect(orbitCommitUrl("068d9735c")).toBe(
+    "https://github.com/11Godlike11/t3codex/commit/068d9735c",
+  );
+  expect(() => orbitCommitUrl("../other")).toThrow();
+});
 
 function release(code: number) {
   return {
