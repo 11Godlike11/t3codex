@@ -452,7 +452,11 @@ export function HomeScreen(props: HomeScreenProps) {
           pendingTasks: [],
           projectSortOrder: "updated_at",
         }),
-      ).map((scope) => ({ key: scope.key, label: scope.title })),
+      ).map((scope) => ({
+        key: scope.key,
+        label: scope.title,
+        offline: scope.offline,
+      })),
     [projectScopes, props.threads],
   );
   // An archived project's filter reads as all projects, matching the filter menu.
@@ -988,7 +992,8 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const recentSearchesOverlay = (
     <RecentSearchList
-      active={Boolean(props.searchActive) && !hasSearchQuery}
+      active={Boolean(props.searchActive)}
+      hasQuery={hasSearchQuery}
       onSelect={props.onSearchQueryChange}
       surface={sidebarSurface ? "drawer" : "screen"}
       contentInsetAdjustmentBehavior="never"
